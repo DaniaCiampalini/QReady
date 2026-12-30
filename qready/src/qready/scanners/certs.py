@@ -1,0 +1,343 @@
+"""Certificates, public keys, private keys and SSH keys in PEM, DER and OpenSSH formats."""
+
+from __future__ import annotations
+
+import bisect
+import re
+import warnings
+from collections.abc import Iterable, Iterator
+from dataclasses import replace
+
+from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa, x448, x25519
+from cryptography.utils import CryptographyDeprecationWarning
+
+from qready.core.catalog import FAMILIES, Algorithm, Primitive, resolve
+from qready.core.fs import SourceFile
+from qready.core.models import (
+    AlgorithmRecord,
+    AssetType,
+    Category,
+    CertificateInfo,
+    Finding,
+    KeyInfo,
+    Location,
+    Severity,
+    clip,
+    fingerprint,
+)
+from qready.core.risk import assess
+from qready.scanners.base import ScanContext
+
+_PEM_BEGIN = re.compile(rb"-----BEGIN ([A-Z0-9 ]{1,40})-----")
+_PEM_END = re.compile(rb"-----END ([A-Z0-9 ]{1,40})-----")
+_MAX_PEM_BYTES = 65536
+_SSH_LINE = re.compile(
+    rb"(?:^|\s)((?:ssh-rsa|ssh-dss|ssh-ed25519|ssh-ed448|ecdsa-sha2-nistp(?:256|384|521)"
+    rb"|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)"
+    rb"\s+[A-Za-z0-9+/]{16,}={0,3})",
+    re.M,
+)
+_EXTENSIONS = {".pem", ".crt", ".cer", ".der", ".key", ".pub", ".csr", ".p7b"}
+_NAMES = {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "authorized_keys", "known_hosts"}
+_CERT_LABELS = {"CERTIFICATE", "TRUSTED CERTIFICATE", "X509 CERTIFICATE"}
+_PUBLIC_LABELS = {"PUBLIC KEY", "RSA PUBLIC KEY"}
+_PRIVATE_LABELS = {
+    "PRIVATE KEY",
+    "RSA PRIVATE KEY",
+    "EC PRIVATE KEY",
+    "DSA PRIVATE KEY",
+    "ENCRYPTED PRIVATE KEY",
+    "OPENSSH PRIVATE KEY",
+}
+_LABEL_FAMILY = {"RSA PRIVATE KEY": "RSA", "EC PRIVATE KEY": "EC", "DSA PRIVATE KEY": "DSA"}
+_MAX_BLOCKS = 1000
+
+
+def _legacy_types(module: str, *names: str) -> tuple[type, ...]:
+    #dsa and ffdh are deprecated in cryptography; touching them must not warn or break later
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", CryptographyDeprecationWarning)
+        try:
+            mod = __import__(f"cryptography.hazmat.primitives.asymmetric.{module}", fromlist=["_"])
+        except ImportError:
+            return ()
+        return tuple(t for n in names if isinstance(t := getattr(mod, n, None), type))
+
+
+_DSA = _legacy_types("dsa", "DSAPublicKey", "DSAPrivateKey")
+_DH = _legacy_types("dh", "DHPublicKey", "DHPrivateKey")
+#post-quantum key classes exist only in recent cryptography releases
+_PQC: list[tuple[tuple[type, ...], str]] = [
+    (_legacy_types("mldsa", f"MLDSA{n}PublicKey", f"MLDSA{n}PrivateKey"), f"ML-DSA-{n}")
+    for n in (44, 65, 87)
+] + [
+    (_legacy_types("mlkem", f"MLKEM{n}PublicKey", f"MLKEM{n}PrivateKey"), f"ML-KEM-{n}")
+    for n in (768, 1024)
+]
+_PUBLIC_TYPES: tuple[type, ...] = (
+    rsa.RSAPublicKey,
+    ec.EllipticCurvePublicKey,
+    ed25519.Ed25519PublicKey,
+    ed448.Ed448PublicKey,
+    x25519.X25519PublicKey,
+    x448.X448PublicKey,
+    *_DSA,
+    *_DH,
+    *(t for types, _ in _PQC for t in types),
+)
+
+
+def key_algorithm(key: object, *, signing: bool = False) -> Algorithm | None:
+    algo: Algorithm | None = None
+    if isinstance(key, rsa.RSAPublicKey | rsa.RSAPrivateKey):
+        algo = Algorithm(FAMILIES["RSA"], key_size=key.key_size)
+    elif isinstance(key, ec.EllipticCurvePublicKey | ec.EllipticCurvePrivateKey):
+        base = resolve(key.curve.name) or Algorithm(FAMILIES["EC"], curve=key.curve.name)
+        algo = replace(base, family=FAMILIES["ECDSA"]) if signing else base
+    elif _DSA and isinstance(key, _DSA):
+        algo = Algorithm(FAMILIES["DSA"], key_size=getattr(key, "key_size", None))
+    elif _DH and isinstance(key, _DH):
+        algo = Algorithm(FAMILIES["DH"], key_size=getattr(key, "key_size", None))
+    elif isinstance(key, ed25519.Ed25519PublicKey | ed25519.Ed25519PrivateKey):
+        algo = resolve("ed25519")
+    elif isinstance(key, ed448.Ed448PublicKey | ed448.Ed448PrivateKey):
+        algo = resolve("ed448")
+    elif isinstance(key, x25519.X25519PublicKey | x25519.X25519PrivateKey):
+        algo = resolve("x25519")
+    elif isinstance(key, x448.X448PublicKey | x448.X448PrivateKey):
+        algo = resolve("x448")
+    else:
+        for types, name in _PQC:
+            if types and isinstance(key, types):
+                algo = resolve(name)
+                break
+    if algo is not None and signing and algo.primitive is not Primitive.SIGNATURE:
+        algo = replace(algo, primitive_override=Primitive.SIGNATURE)
+    return algo
+
+
+def _spki_fingerprint(public_key: object) -> str | None:
+    if not isinstance(public_key, _PUBLIC_TYPES):
+        return None
+    der = public_key.public_bytes(  # type: ignore[attr-defined]
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    digest = hashes.Hash(hashes.SHA256())
+    digest.update(der)
+    return digest.finalize().hex()
+
+
+def pem_blocks(data: bytes) -> Iterator[tuple[str, bytes, int]]:
+    """Yields (label, block, offset). Markers are found in one pass and paired by binary
+    search, so input full of unmatched BEGIN lines costs linear time, not quadratic."""
+    ends = [(m.start(), m.end(), m.group(1)) for m in _PEM_END.finditer(data)]
+    starts = [e[0] for e in ends]
+    resume = 0
+    for begin in _PEM_BEGIN.finditer(data):
+        if begin.start() < resume:
+            continue
+        i = bisect.bisect_left(starts, begin.end())
+        if i == len(ends):
+            return
+        _, end_stop, label = ends[i]
+        if label != begin.group(1) or end_stop - begin.start() > _MAX_PEM_BYTES:
+            continue
+        resume = end_stop
+        yield label.decode("ascii"), data[begin.start() : end_stop], begin.start()
+
+
+def _line_of(data: bytes, offset: int) -> int:
+    return data.count(b"\n", 0, offset) + 1
+
+
+def _signature_algorithm(cert: x509.Certificate) -> Algorithm | None:
+    name = getattr(cert.signature_algorithm_oid, "_name", "")
+    algo = resolve(name) if name else None
+    if algo is not None and algo.primitive is not Primitive.SIGNATURE:
+        algo = replace(algo, primitive_override=Primitive.SIGNATURE)
+    return algo
+
+
+class CertificateScanner:
+    name = "certs"
+
+    def wants(self, source: SourceFile, data: bytes) -> bool:
+        lower = source.rel.lower()
+        filename = lower.rsplit("/", 1)[-1]
+        return (
+            any(lower.endswith(ext) for ext in _EXTENSIONS)
+            or filename in _NAMES
+            or b"-----BEGIN " in data
+            or data.startswith((b"ssh-", b"ecdsa-sha2-"))
+        )
+
+    def scan(self, source: SourceFile, data: bytes, ctx: ScanContext) -> Iterable[Finding]:
+        found = 0
+        for label, block, offset in pem_blocks(data):
+            found += 1
+            if found > _MAX_BLOCKS:
+                break
+            yield from self._pem_block(label, block, source, _line_of(data, offset), ctx)
+        if found == 0 and source.rel.lower().endswith((".der", ".cer", ".crt")):
+            yield from self._der(data, source, ctx)
+        yield from self._ssh_keys(data, source, ctx)
+
+    def _pem_block(
+        self, label: str, block: bytes, source: SourceFile, line: int, ctx: ScanContext
+    ) -> Iterator[Finding]:
+        try:
+            if label in _CERT_LABELS:
+                cert = x509.load_pem_x509_certificate(block)
+                yield self._certificate(cert, source, line, ctx)
+            elif label in _PUBLIC_LABELS:
+                pub = serialization.load_pem_public_key(block)
+                yield self._public_key(pub, source, line, ctx, label)
+            elif label in _PRIVATE_LABELS:
+                yield self._private_key(label, block, source, line, ctx)
+        except (ValueError, TypeError):
+            return
+
+    def _der(self, data: bytes, source: SourceFile, ctx: ScanContext) -> Iterator[Finding]:
+        try:
+            cert = x509.load_der_x509_certificate(data)
+        except ValueError:
+            return
+        yield self._certificate(cert, source, None, ctx)
+
+    def _ssh_keys(self, data: bytes, source: SourceFile, ctx: ScanContext) -> Iterator[Finding]:
+        for count, match in enumerate(_SSH_LINE.finditer(data)):
+            if count >= _MAX_BLOCKS:
+                break
+            try:
+                pub = serialization.load_ssh_public_key(match.group(1))
+            except (ValueError, TypeError, UnsupportedAlgorithm):
+                continue
+            line = _line_of(data, match.start(1))
+            label = match.group(1).split(b" ", 1)[0].decode("ascii")
+            yield self._public_key(pub, source, line, ctx, f"SSH {label}", signing=True)
+
+    def _certificate(
+        self, cert: x509.Certificate, source: SourceFile, line: int | None, ctx: ScanContext
+    ) -> Finding:
+        path = ctx.display_path(source.rel)
+        pub = key_algorithm(cert.public_key(), signing=True)
+        sig = _signature_algorithm(cert)
+        not_after = cert.not_valid_after_utc
+        verdicts = []
+        if pub is not None:
+            verdicts.append(assess(pub, path, ctx.policy, valid_until=not_after, now=ctx.now))
+        if sig is not None:
+            verdicts.append(assess(sig, path, ctx.policy, valid_until=not_after, now=ctx.now))
+        if verdicts:
+            category, severity, reason = min(verdicts, key=lambda v: v[1].rank)
+        else:
+            category, severity, reason = (
+                Category.QUANTUM_UNSPECIFIED,
+                Severity.MEDIUM,
+                "certificate key algorithm not recognised; review manually",
+            )
+        subject = clip(cert.subject.rfc4514_string(), 200)
+        info = CertificateInfo(
+            subject=subject,
+            issuer=clip(cert.issuer.rfc4514_string(), 200),
+            serial=format(cert.serial_number, "x"),
+            not_before=cert.not_valid_before_utc,
+            not_after=not_after,
+            signature_algorithm=AlgorithmRecord.of(sig) if sig else None,
+            public_key_algorithm=AlgorithmRecord.of(pub) if pub else None,
+            fingerprint_sha256=cert.fingerprint(hashes.SHA256()).hex(),
+        )
+        return Finding(
+            id=fingerprint("cert", path, info.fingerprint_sha256),
+            rule_id="cert-x509",
+            scanner=self.name,
+            category=category,
+            severity=severity,
+            reason=f"certificate {subject}: {reason}",
+            asset_type=AssetType.CERTIFICATE,
+            algorithm=AlgorithmRecord.of(pub) if pub else None,
+            location=Location(path=path, line=line),
+            evidence=clip(f"X.509 certificate, subject {subject}, expires {not_after.date()}"),
+            crypto_functions=["verify"],
+            certificate=info,
+        )
+
+    def _public_key(
+        self,
+        pub: object,
+        source: SourceFile,
+        line: int,
+        ctx: ScanContext,
+        label: str,
+        *,
+        signing: bool = False,
+    ) -> Finding:
+        path = ctx.display_path(source.rel)
+        algo = key_algorithm(pub, signing=signing)
+        if algo is None:
+            category, severity, reason = (
+                Category.QUANTUM_UNSPECIFIED,
+                Severity.MEDIUM,
+                "public key algorithm not recognised; review manually",
+            )
+        else:
+            category, severity, reason = assess(algo, path, ctx.policy, now=ctx.now)
+        fp = _spki_fingerprint(pub)
+        return Finding(
+            id=fingerprint("pubkey", path, fp or label),
+            rule_id="key-public",
+            scanner=self.name,
+            category=category,
+            severity=severity,
+            reason=reason,
+            asset_type=AssetType.KEY,
+            algorithm=AlgorithmRecord.of(algo) if algo else None,
+            location=Location(path=path, line=line),
+            evidence=clip(f"{label} ({algo.name if algo else 'unknown algorithm'})"),
+            key=KeyInfo(kind="public", fingerprint_sha256=fp),
+        )
+
+    def _private_key(
+        self, label: str, block: bytes, source: SourceFile, line: int, ctx: ScanContext
+    ) -> Finding:
+        path = ctx.display_path(source.rel)
+        encrypted = label == "ENCRYPTED PRIVATE KEY" or b"Proc-Type: 4,ENCRYPTED" in block
+        algo: Algorithm | None = None
+        fp: str | None = None
+        if not encrypted:
+            try:
+                key = (
+                    serialization.load_ssh_private_key(block, password=None)
+                    if label == "OPENSSH PRIVATE KEY"
+                    else serialization.load_pem_private_key(block, password=None)
+                )
+            except TypeError:
+                encrypted = True
+            except (ValueError, UnsupportedAlgorithm):
+                pass
+            else:
+                algo = key_algorithm(key)
+                fp = _spki_fingerprint(key.public_key())
+        if algo is None and label in _LABEL_FAMILY:
+            algo = Algorithm(FAMILIES[_LABEL_FAMILY[label]])
+        state = "encrypted" if encrypted else "unencrypted"
+        name = algo.name if algo else "unknown algorithm"
+        return Finding(
+            id=fingerprint("privkey", path, fp or f"{label}:{line}"),
+            rule_id="key-private",
+            scanner=self.name,
+            category=Category.EXPOSED_PRIVATE_KEY,
+            severity=Severity.CRITICAL if not encrypted else Severity.HIGH,
+            reason=(
+                f"{state} {name} private key in the scanned tree; rotate it and move it to a "
+                "secret store"
+            ),
+            asset_type=AssetType.KEY,
+            algorithm=AlgorithmRecord.of(algo) if algo else None,
+            location=Location(path=path, line=line),
+            evidence=clip(f"{label} ({state}, {name}); key material not recorded"),
+            key=KeyInfo(kind="private", encrypted=encrypted, fingerprint_sha256=fp),
+        )

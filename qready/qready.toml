@@ -1,0 +1,10 @@
+# Policy used when qready scans its own repository in CI.
+[policy]
+shelf_life_years = 10
+migration_years = 5
+crqc_years = 10
+fail_on = "high"
+
+[scan]
+# tests generate classical keys and contain weak fixtures on purpose
+exclude = [".git/**", "**/.git/**", ".venv/**", "tests/**"]

@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use QuantumReady in your work, please cite it."
+title: "QuantumReady: post-quantum readiness scanner with CycloneDX CBOM output"
+authors:
+  - family-names: Ciampalini
+    given-names: Dania
+version: 0.1.0
+license: Apache-2.0
+repository-code: "https://github.com/DaniaCiampalini/qready"

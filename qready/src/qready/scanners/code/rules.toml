@@ -1,0 +1,499 @@
+# Built-in detection rules. Callees match exactly or as a dotted suffix after
+# import aliases are expanded; patterns with * use shell globbing.
+
+# ---------------------------------------------------------------- python
+[[rule]]
+id = "py-hashlib-constructor"
+language = "python"
+callees = ["hashlib.md5", "hashlib.sha1", "hashlib.sha224", "hashlib.sha256", "hashlib.sha384",
+           "hashlib.sha512", "hashlib.sha3_256", "hashlib.sha3_384", "hashlib.sha3_512",
+           "hashlib.blake2b", "hashlib.blake2s"]
+algorithm_from_callee = -1
+functions = ["digest"]
+non_security_flag = { keywords = ["usedforsecurity"] }
+
+[[rule]]
+id = "py-hashlib-new"
+language = "python"
+callees = ["hashlib.new"]
+algorithm_arg = { position = 0, keywords = ["name"] }
+functions = ["digest"]
+non_security_flag = { keywords = ["usedforsecurity"] }
+
+[[rule]]
+id = "py-hmac-new"
+language = "python"
+callees = ["hmac.new", "hmac.digest"]
+algorithm_arg = { position = 2, keywords = ["digestmod", "digest"] }
+prefix = "hmac-"
+functions = ["tag"]
+
+[[rule]]
+id = "py-cryptography-rsa-keygen"
+language = "python"
+callees = ["rsa.generate_private_key"]
+algorithm = "RSA"
+key_size_arg = { position = 1, keywords = ["key_size"] }
+functions = ["keygen"]
+
+[[rule]]
+id = "py-cryptography-dsa-keygen"
+language = "python"
+callees = ["dsa.generate_private_key", "dsa.generate_parameters"]
+algorithm = "DSA"
+key_size_arg = { position = 0, keywords = ["key_size"] }
+functions = ["keygen"]
+
+[[rule]]
+id = "py-cryptography-dh-params"
+language = "python"
+callees = ["dh.generate_parameters"]
+algorithm = "DH"
+key_size_arg = { position = 1, keywords = ["key_size"] }
+functions = ["keygen"]
+
+[[rule]]
+id = "py-cryptography-ec-keygen"
+language = "python"
+callees = ["ec.generate_private_key", "ec.derive_private_key"]
+algorithm = "EC"
+curve_arg = { position = 0, keywords = ["curve"] }
+functions = ["keygen"]
+
+[[rule]]
+id = "py-cryptography-ecdsa"
+language = "python"
+callees = ["ec.ECDSA"]
+algorithm = "ECDSA"
+functions = ["sign", "verify"]
+
+[[rule]]
+id = "py-cryptography-ecdh"
+language = "python"
+callees = ["ec.ECDH"]
+algorithm = "ECDH"
+functions = ["keyderive"]
+
+[[rule]]
+id = "py-cryptography-edwards"
+language = "python"
+callees = ["ed25519.Ed25519PrivateKey.generate", "ed448.Ed448PrivateKey.generate",
+           "x25519.X25519PrivateKey.generate", "x448.X448PrivateKey.generate"]
+algorithm_from_callee = -3
+functions = ["keygen"]
+
+[[rule]]
+id = "py-cryptography-hashes"
+language = "python"
+callees = ["hashes.MD5", "hashes.SHA1", "hashes.SHA224", "hashes.SHA256", "hashes.SHA384",
+           "hashes.SHA512", "hashes.SHA512_256", "hashes.SHA3_256", "hashes.SHA3_384",
+           "hashes.SHA3_512", "hashes.BLAKE2b", "hashes.BLAKE2s"]
+algorithm_from_callee = -1
+functions = ["digest"]
+
+[[rule]]
+id = "py-cryptography-ciphers"
+language = "python"
+callees = ["algorithms.TripleDES", "algorithms.ARC4", "algorithms.Blowfish", "algorithms.AES",
+           "algorithms.AES128", "algorithms.AES256", "algorithms.ChaCha20"]
+algorithm_from_callee = -1
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "py-cryptography-aesgcm"
+language = "python"
+callees = ["aead.AESGCM", "AESGCM"]
+algorithm = "aes-gcm"
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "py-cryptography-chacha"
+language = "python"
+callees = ["aead.ChaCha20Poly1305", "ChaCha20Poly1305"]
+algorithm = "chacha20-poly1305"
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "py-pycryptodome-rsa"
+language = "python"
+callees = ["Crypto.PublicKey.RSA.generate", "Cryptodome.PublicKey.RSA.generate", "RSA.generate"]
+algorithm = "RSA"
+key_size_arg = { position = 0, keywords = ["bits"] }
+functions = ["keygen"]
+
+[[rule]]
+id = "py-pycryptodome-dsa"
+language = "python"
+callees = ["DSA.generate"]
+algorithm = "DSA"
+key_size_arg = { position = 0, keywords = ["bits"] }
+functions = ["keygen"]
+
+[[rule]]
+id = "py-pycryptodome-ecc"
+language = "python"
+callees = ["ECC.generate"]
+algorithm = "EC"
+curve_arg = { keywords = ["curve"] }
+functions = ["keygen"]
+
+[[rule]]
+id = "py-pycryptodome-aes"
+language = "python"
+callees = ["AES.new"]
+algorithm = "AES"
+mode_arg = { position = 1, keywords = ["mode"] }
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "py-pycryptodome-legacy-ciphers"
+language = "python"
+callees = ["DES.new", "DES3.new", "ARC4.new", "Blowfish.new", "ARC2.new"]
+algorithm_from_callee = -2
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "py-pycryptodome-hash"
+language = "python"
+callees = ["MD5.new", "SHA1.new", "SHA256.new", "SHA384.new", "SHA512.new"]
+algorithm_from_callee = -2
+functions = ["digest"]
+
+# ------------------------------------------------------------------ java
+[[rule]]
+id = "java-signature-getinstance"
+language = "java"
+callees = ["Signature.getInstance"]
+algorithm_arg = { position = 0 }
+primitive = "signature"
+functions = ["sign", "verify"]
+
+[[rule]]
+id = "java-keyagreement-getinstance"
+language = "java"
+callees = ["KeyAgreement.getInstance"]
+algorithm_arg = { position = 0 }
+primitive = "key-agree"
+functions = ["keyderive"]
+
+[[rule]]
+id = "java-kem-getinstance"
+language = "java"
+callees = ["KEM.getInstance"]
+algorithm_arg = { position = 0 }
+primitive = "kem"
+functions = ["encapsulate", "decapsulate"]
+
+[[rule]]
+id = "java-getinstance"
+language = "java"
+callees = ["Cipher.getInstance", "MessageDigest.getInstance", "KeyPairGenerator.getInstance",
+           "KeyGenerator.getInstance", "Mac.getInstance", "SecretKeyFactory.getInstance",
+           "KeyFactory.getInstance"]
+algorithm_arg = { position = 0 }
+
+[[rule]]
+id = "java-secretkeyspec"
+language = "java"
+callees = ["new SecretKeySpec"]
+algorithm_arg = { position = 1 }
+
+[[rule]]
+id = "java-ecgenparameterspec"
+language = "java"
+callees = ["new ECGenParameterSpec"]
+algorithm = "EC"
+curve_arg = { position = 0 }
+functions = ["keygen"]
+
+[[rule]]
+id = "java-rsakeygenparameterspec"
+language = "java"
+callees = ["new RSAKeyGenParameterSpec"]
+algorithm = "RSA"
+key_size_arg = { position = 0 }
+functions = ["keygen"]
+
+# -------------------------------------------------------------------- go
+[[rule]]
+id = "go-hash-packages"
+language = "go"
+callees = ["md5.New", "md5.Sum", "sha1.New", "sha1.Sum", "sha256.New", "sha256.Sum256",
+           "sha512.New", "sha512.Sum512"]
+algorithm_from_callee = -2
+functions = ["digest"]
+
+[[rule]]
+id = "go-sha3"
+language = "go"
+callees = ["sha3.New256", "sha3.Sum256"]
+algorithm = "sha3-256"
+functions = ["digest"]
+
+[[rule]]
+id = "go-rsa-keygen"
+language = "go"
+callees = ["rsa.GenerateKey"]
+algorithm = "RSA"
+key_size_arg = { position = 1 }
+functions = ["keygen"]
+
+[[rule]]
+id = "go-rsa-sign"
+language = "go"
+callees = ["rsa.SignPKCS1v15", "rsa.SignPSS", "rsa.VerifyPKCS1v15", "rsa.VerifyPSS"]
+algorithm = "RSA"
+primitive = "signature"
+functions = ["sign", "verify"]
+
+[[rule]]
+id = "go-rsa-encrypt"
+language = "go"
+callees = ["rsa.EncryptOAEP", "rsa.EncryptPKCS1v15", "rsa.DecryptOAEP", "rsa.DecryptPKCS1v15"]
+algorithm = "RSA"
+primitive = "pke"
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "go-ecdsa"
+language = "go"
+callees = ["ecdsa.GenerateKey"]
+algorithm = "ECDSA"
+curve_arg = { position = 0 }
+functions = ["keygen"]
+
+[[rule]]
+id = "go-ecdsa-sign"
+language = "go"
+callees = ["ecdsa.Sign", "ecdsa.SignASN1", "ecdsa.Verify", "ecdsa.VerifyASN1"]
+algorithm = "ECDSA"
+functions = ["sign", "verify"]
+
+[[rule]]
+id = "go-ecdh"
+language = "go"
+callees = ["ecdh.P256", "ecdh.P384", "ecdh.P521", "ecdh.X25519"]
+algorithm_from_callee = -1
+family = "ECDH"
+primitive = "key-agree"
+functions = ["keyderive"]
+
+[[rule]]
+id = "go-ed25519"
+language = "go"
+callees = ["ed25519.GenerateKey", "ed25519.Sign", "ed25519.Verify"]
+algorithm = "ed25519"
+functions = ["sign", "verify"]
+
+[[rule]]
+id = "go-des"
+language = "go"
+callees = ["des.NewCipher"]
+algorithm = "des"
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "go-3des"
+language = "go"
+callees = ["des.NewTripleDESCipher"]
+algorithm = "3des"
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "go-rc4"
+language = "go"
+callees = ["rc4.NewCipher"]
+algorithm = "rc4"
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "go-aes"
+language = "go"
+callees = ["aes.NewCipher"]
+algorithm = "aes"
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "go-mlkem768"
+language = "go"
+callees = ["mlkem.GenerateKey768", "mlkem.NewDecapsulationKey768", "mlkem.NewEncapsulationKey768"]
+algorithm = "ml-kem-768"
+functions = ["keygen", "encapsulate", "decapsulate"]
+
+[[rule]]
+id = "go-mlkem1024"
+language = "go"
+callees = ["mlkem.GenerateKey1024", "mlkem.NewDecapsulationKey1024", "mlkem.NewEncapsulationKey1024"]
+algorithm = "ml-kem-1024"
+functions = ["keygen", "encapsulate", "decapsulate"]
+
+# ------------------------------------------------------------- c openssl
+[[rule]]
+id = "c-evp-algorithms"
+language = "c"
+callees = ["EVP_md5", "EVP_md4", "EVP_sha1", "EVP_sha224", "EVP_sha256", "EVP_sha384",
+           "EVP_sha512", "EVP_sha3_256", "EVP_sha3_384", "EVP_sha3_512", "EVP_des_*", "EVP_rc4*",
+           "EVP_bf_*", "EVP_aes_*", "EVP_chacha20_poly1305"]
+algorithm_from_callee = -1
+
+[[rule]]
+id = "c-legacy-md5"
+language = "c"
+callees = ["MD5", "MD5_Init"]
+algorithm = "md5"
+functions = ["digest"]
+
+[[rule]]
+id = "c-legacy-sha1"
+language = "c"
+callees = ["SHA1", "SHA1_Init"]
+algorithm = "sha1"
+functions = ["digest"]
+
+[[rule]]
+id = "c-legacy-des"
+language = "c"
+callees = ["DES_set_key", "DES_set_key_checked", "DES_ecb_encrypt", "DES_ncbc_encrypt"]
+algorithm = "des"
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "c-rsa-keygen"
+language = "c"
+callees = ["RSA_generate_key_ex", "EVP_PKEY_CTX_set_rsa_keygen_bits"]
+algorithm = "RSA"
+key_size_arg = { position = 1 }
+functions = ["keygen"]
+
+[[rule]]
+id = "c-rsa-keygen-first-arg"
+language = "c"
+callees = ["RSA_generate_key", "EVP_RSA_gen"]
+algorithm = "RSA"
+key_size_arg = { position = 0 }
+functions = ["keygen"]
+
+[[rule]]
+id = "c-pkey-by-id"
+language = "c"
+callees = ["EVP_PKEY_CTX_new_id"]
+algorithm_arg = { position = 0 }
+
+[[rule]]
+id = "c-pkey-by-name"
+language = "c"
+callees = ["EVP_PKEY_CTX_new_from_name"]
+algorithm_arg = { position = 1 }
+
+[[rule]]
+id = "c-pkey-quick-keygen"
+language = "c"
+callees = ["EVP_PKEY_Q_keygen"]
+algorithm_arg = { position = 2 }
+key_size_arg = { position = 3 }
+curve_arg = { position = 3 }
+functions = ["keygen"]
+
+[[rule]]
+id = "c-ec-curve"
+language = "c"
+callees = ["EC_KEY_new_by_curve_name", "EC_GROUP_new_by_curve_name"]
+algorithm = "EC"
+curve_arg = { position = 0 }
+functions = ["keygen"]
+
+[[rule]]
+id = "c-dh-params"
+language = "c"
+callees = ["DH_generate_parameters_ex"]
+algorithm = "DH"
+key_size_arg = { position = 1 }
+functions = ["keygen"]
+
+[[rule]]
+id = "c-dsa-params"
+language = "c"
+callees = ["DSA_generate_parameters_ex"]
+algorithm = "DSA"
+key_size_arg = { position = 1 }
+functions = ["keygen"]
+
+[[rule]]
+id = "c-ecdsa"
+language = "c"
+callees = ["ECDSA_sign", "ECDSA_do_sign", "ECDSA_verify", "ECDSA_do_verify"]
+algorithm = "ECDSA"
+functions = ["sign", "verify"]
+
+[[rule]]
+id = "c-ecdh"
+language = "c"
+callees = ["ECDH_compute_key"]
+algorithm = "ECDH"
+functions = ["keyderive"]
+
+# ---------------------------------------------------------- javascript
+[[rule]]
+id = "js-create-hash"
+language = "javascript"
+callees = ["crypto.createHash"]
+algorithm_arg = { position = 0 }
+functions = ["digest"]
+
+[[rule]]
+id = "js-create-hmac"
+language = "javascript"
+callees = ["crypto.createHmac"]
+algorithm_arg = { position = 0 }
+prefix = "hmac-"
+functions = ["tag"]
+
+[[rule]]
+id = "js-cipheriv"
+language = "javascript"
+callees = ["crypto.createCipheriv", "crypto.createDecipheriv", "crypto.createCipher",
+           "crypto.createDecipher"]
+algorithm_arg = { position = 0 }
+functions = ["encrypt", "decrypt"]
+
+[[rule]]
+id = "js-generate-keypair"
+language = "javascript"
+callees = ["crypto.generateKeyPairSync", "crypto.generateKeyPair"]
+algorithm_arg = { position = 0 }
+key_size_arg = { keywords = ["modulusLength", "primeLength"] }
+curve_arg = { keywords = ["namedCurve"] }
+functions = ["keygen"]
+
+[[rule]]
+id = "js-create-ecdh"
+language = "javascript"
+callees = ["crypto.createECDH"]
+algorithm = "ECDH"
+curve_arg = { position = 0 }
+functions = ["keyderive"]
+
+[[rule]]
+id = "js-create-dh"
+language = "javascript"
+callees = ["crypto.createDiffieHellman"]
+algorithm = "DH"
+key_size_arg = { position = 0 }
+functions = ["keyderive"]
+
+[[rule]]
+id = "js-sign"
+language = "javascript"
+callees = ["crypto.createSign", "crypto.createVerify"]
+algorithm_arg = { position = 0 }
+ignore_primitives = ["hash"]
+functions = ["sign", "verify"]
+
+[[rule]]
+id = "js-webcrypto"
+language = "javascript"
+callees = ["subtle.generateKey", "subtle.importKey", "subtle.deriveKey"]
+algorithm_arg = { keywords = ["name"] }
+key_size_arg = { keywords = ["modulusLength", "length"] }
+curve_arg = { keywords = ["namedCurve"] }
+functions = ["keygen"]
