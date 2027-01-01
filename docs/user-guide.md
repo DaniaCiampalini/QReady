@@ -1,11 +1,12 @@
 # User guide
 
-This guide covers everything needed to run QuantumReady (`qready`): installation, commands, configuration, image scanning, baselines, the GitHub Action and the dashboard.
+This guide covers everything needed to run QuantumReady (`qready`): installation, commands, configuration, image scanning, probing servers, baselines, the GitHub Action and the dashboard.
 
 - [Installation](#installation)
 - [Commands](#commands)
 - [Configuration](#configuration)
 - [Scanning container images](#scanning-container-images)
+- [Probing TLS and SSH servers](#probing-tls-and-ssh-servers)
 - [Baselines](#baselines)
 - [GitHub Action](#github-action)
 - [Dashboard](#dashboard)
@@ -53,6 +54,23 @@ Examples:
 $ qready scan src --format sarif -o qready.sarif
 $ qready scan . -c qready.toml --json-output report.json --fail-on critical
 $ qready scan certs/ --only certs --include-info
+```
+
+### `qready probe TARGET...`
+
+Connects to TLS and SSH servers and reports which key exchange and signature algorithms they offer (see [probing](#probing-tls-and-ssh-servers)). Probe only systems you own or are authorised to test.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `TARGET` | required | `tls://host[:port]` (default port 443), `ssh://host[:port]` (default 22) or a bare `host[:port]` for TLS; IPv6 in brackets; at most 64 |
+| `--timeout SECONDS` | `5` | deadline for each connection, 1 to 30 |
+| `--certificate / --no-certificate` | on | also read the TLS server certificate |
+| `--allow-errors` | off | do not fail when an endpoint cannot be reached or answers with something invalid |
+| `-f`, `-o`, `-c`, `--fail-on`, `--include-info`, `--baseline`, `--store`, `--sarif-output`, `--json-output` | | as for `scan` |
+
+```console
+$ qready probe example.com ssh://git.example.com
+$ qready probe tls://[2001:db8::10]:8443 --format cbom -o endpoints.cbom.json
 ```
 
 ### `qready explain NAME`
@@ -125,6 +143,34 @@ Findings are reported as `<first 12 hex of the layer digest>:/<path>`. Layers ar
 
 Compressed outer archives (`.tar.gz`) are not supported; decompress them first. Layers compressed with zstd need Python 3.14.
 
+## Probing TLS and SSH servers
+
+```console
+$ qready probe tls://www.example.com ssh://bastion.example.com --include-info
+```
+
+For TLS, `qready` sends two ClientHellos and reads only the first message of each reply, so no session is ever set up:
+
+1. one that offers only the hybrid groups X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 over TLS 1.3, to learn whether the server supports post-quantum key exchange at all;
+2. one that offers X25519MLKEM768 first and classical groups and TLS 1.2 after it, to learn what an ordinary client gets;
+3. only if neither got an answer, one in the style of an older client (TLS 1.0 to 1.2, RSA, DHE and ECDHE suites), so legacy servers are still rated.
+
+Then an ordinary handshake reads the server certificate, which is rated like a certificate file. The certificate is not validated: the aim is an inventory.
+
+| Result | Finding |
+|---|---|
+| a hybrid group is chosen | QR100 (info, shown with `--include-info`) |
+| X25519MLKEM768 is supported but the server picks a classical group when both are offered | QR002, severity from the policy |
+| only SecP256r1MLKEM768 or SecP384r1MLKEM1024 is supported and a classical group wins | QR002, at most medium |
+| no hybrid group is accepted, or only TLS 1.2 is spoken (rated on ECDHE, DHE or RSA key transport) | QR002, severity from the policy |
+| TLS 1.0 or 1.1 | QR001, critical |
+
+For SSH, `qready` reads the server's identification line and its list of algorithms (`SSH_MSG_KEXINIT`) and closes the connection. `mlkem768x25519-sha256` (OpenSSH 9.9 and later, the default since 10.0) and `sntrup761x25519-sha512` count as post-quantum. A server without either gets a QR002 finding, or QR004 when none of its methods is recognised; `rsa1024-sha1`, `diffie-hellman-group1-sha1`, `diffie-hellman-group-exchange-sha1` and the GSS-API SHA-1 methods get QR001 (RFC 9142). Each host key type is rated as a signature. SSH chooses the first method in the client's list that the server supports, so a server offering ML-KEM protects only clients that ask for it.
+
+Findings are reported at `tls://host:port` or `ssh://host:port`, so baselines, `--store` and the dashboard work as for file scans. An endpoint that is unreachable, times out, sends something invalid or accepts none of the hellos is listed under `errors`, printed in the text report and makes the run exit with code 2; `--allow-errors` turns that off. The timeout applies to each connection, so a TLS endpoint can take up to four times the timeout (three hellos and the certificate). SARIF works, but GitHub code scanning expects file paths, so keep probe results as JSON or CBOM instead.
+
+Only endpoints named on the command line are contacted. Ranges, CIDR blocks, wildcards and host names with non-ASCII characters are refused; at most 64 endpoints per run and 4 at a time. STARTTLS (SMTP, IMAP, LDAP) is not supported.
+
 ## Baselines
 
 A baseline lets a team adopt `qready` on a large codebase and block only new problems.
@@ -141,7 +187,7 @@ With a baseline, the text report marks new findings with `NEW`, the JSON report 
 The repository root contains a composite action. Pin it to a release commit:
 
 ```yaml
-- uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.2.0
+- uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.3.0
   with:
     path: .
 ```
@@ -180,7 +226,7 @@ The server only binds to loopback addresses, answers only `GET`, rejects request
 
 - **CycloneDX 1.6 CBOM** (`--format cbom`): one `cryptographic-asset` component per distinct algorithm, certificate and key. Every location is an `evidence.occurrences` entry. Certificates link to their signature algorithm and to a related-crypto-material component for the public key. Quantum status, replacement and worst severity are `qready:*` properties.
 - **SARIF 2.1.0** (`--format sarif`): one rule per category, one result per finding, `partialFingerprints.qready/v1` set to the finding id and `security-severity` set for GitHub's ordering. Quantum-resistant findings are left out unless `--include-info` is given.
-- **JSON** (`--format json`): summary, skipped files, errors, image details, `new_findings` and every finding with full detail. This is the format for baselines and the dashboard.
+- **JSON** (`--format json`): summary, skipped files, errors, image details, probed `endpoints`, `new_findings` and every finding with full detail. This is the format for baselines and the dashboard.
 - **Text**: a summary followed by one block per finding.
 
 ## Exit codes
@@ -189,7 +235,7 @@ The server only binds to loopback addresses, answers only `GET`, rejects request
 |---|---|
 | 0 | no finding (or no new finding with a baseline) at or above the threshold |
 | 1 | at least one such finding |
-| 2 | invalid input (bad configuration, rules, baseline or image, a limit exceeded) or an image layer that was not fully scanned and verified |
+| 2 | invalid input (bad configuration, rules, baseline, image or target, a limit exceeded), an image layer that was not fully scanned and verified, or an endpoint that could not be checked |
 
 ## Troubleshooting
 
@@ -202,4 +248,6 @@ The server only binds to loopback addresses, answers only `GET`, rejects request
 | exit code 2 and `could not be fully scanned` | a layer is missing, zstd on old Python or over a cap; raise the cap in `[scan]` or pass `--allow-unscanned-layers` if that is acceptable |
 | layer error mentioning a missing blob | the layout references a blob it does not contain, which the spec allows; export the image again with all layers |
 | `the dashboard needs extra packages` | run `uv sync --extra dashboard` |
+| probe exits with code 2 and `check(s) failed` | an endpoint is unreachable, timed out or sent an invalid reply; the JSON report lists each under `errors`; pass `--allow-errors` to accept that |
+| probe reports TLS 1.2 on a server you expected to speak TLS 1.3 | a load balancer or proxy in front of the server terminates TLS; probe the backend directly to see its own setting |
 | fewer findings than expected | the call is not covered by a rule or the algorithm name is built at runtime; add a rule with `--rules` |

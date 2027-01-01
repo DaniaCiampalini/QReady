@@ -2,7 +2,29 @@
 
 All notable changes are listed here. Versions follow semantic versioning.
 
-## 0.2.0 (unreleased)
+## 0.3.0 (unreleased)
+
+### Added
+- `qready probe`: checks TLS and SSH servers named on the command line. For TLS it sends a ClientHello with a real X25519MLKEM768 key share (RFC 10024) and one with classical fallbacks, reads only the first server message and rates the chosen group, the TLS version and the certificate. For SSH it reads the identification line and `SSH_MSG_KEXINIT` and rates the key exchange and host key algorithms.
+- Catalogue entries for SecP256r1MLKEM768, SecP384r1MLKEM1024 and sntrup761x25519; `qready explain` accepts OpenSSH names with `@openssh.com`.
+- `endpoints` in the JSON report; the text summary counts probed endpoints.
+- ADR-0009 on the probe design; user guide, design, threat model and categories updated.
+
+### Security
+- Fixes from the independent M4 review:
+  - a TLS server that refused both hellos, and an SSH server with empty or unknown key exchange lists, produced no finding and exit code 0; a third hello in the style of TLS 1.2 clients now rates legacy servers (RSA key transport, DHE, TLS 1.0 and 1.1), anything still unrated is an error, empty SSH lists are refused and unknown ones give QR004;
+  - the connect timeout applied to each resolved address; one deadline now covers at most four;
+  - `rsa1024-sha1` (MUST NOT) and GSS-API SHA-1 methods (SHOULD NOT) are flagged;
+  - the ServerHello is checked against the offered versions and suites and the session id, and cookie-only HelloRetryRequests are accepted;
+  - each hello is tried on its own and any unexpected exception becomes an error for that endpoint.
+
+### Changed
+- A server that accepts X25519MLKEM768 but picks a classical group when it is offered first is rated by the policy instead of being capped at medium.
+- Probe errors are printed in the text report.
+- The certificate rating used by file scans is now a function shared with the TLS probe.
+- The self-scan policy gives the TLS probe's throwaway keys a shelf life of 0 years.
+
+## 0.2.0
 
 ### Added
 - Container image scanning: OCI image layouts as a directory or uncompressed tar, every blob digest verified while read, layers read in memory, hostile members skipped, size and count limits.

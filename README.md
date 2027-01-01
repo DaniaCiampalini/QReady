@@ -5,7 +5,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DaniaCiampalini/QReady/badge)](https://scorecard.dev/viewer/?uri=github.com/DaniaCiampalini/QReady)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**Find the cryptography that quantum computers will break, in your code, your certificates and your container images, and get a migration plan in formats your tools already read.**
+**Find the cryptography that quantum computers will break, in your code, your certificates, your container images and your TLS and SSH servers, and get a migration plan in formats your tools already read.**
 
 `qready` builds a cryptographic inventory as a CycloneDX 1.6 CBOM, flags what is broken today and what Shor's algorithm will break, ranks the work with Mosca's inequality and reports it to the terminal, to GitHub code scanning (SARIF) and to a local dashboard that tracks migration over time.
 
@@ -37,7 +37,7 @@ $ uv run qready scan path/to/repo
 ```
 
 ```text
-qready 0.2.0: 7 files scanned in fixtures
+qready 0.3.0: 7 files scanned in fixtures
   critical 13  high 13  medium 2  low 1  info 6
 [CRITICAL] QR001 certs/legacy-sha1.crt:1
            certificate CN=legacy-sha1.example.test: RSA with SHA-1 is insecure today;
@@ -53,6 +53,7 @@ More commands:
 $ qready scan . --format cbom -o cbom.json                  # CycloneDX 1.6 inventory
 $ qready scan . --format sarif -o qready.sarif              # for GitHub code scanning
 $ qready scan app-image.tar                                  # OCI image (podman save --format oci-archive)
+$ qready probe example.com ssh://git.example.com            # does the server offer ML-KEM?
 $ qready scan . --baseline last.json                         # fail only on new findings
 $ qready scan . --store .qready/scans && qready dashboard    # history and trends
 $ qready explain "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"     # how a name is interpreted
@@ -67,6 +68,8 @@ The exit code is `0` when nothing reaches the `fail_on` threshold (default `high
 | Source code | Python, Java, Go, C, JavaScript | parsed with tree-sitter, import aliases resolved, key sizes, curves and modes read from literal arguments |
 | Certificates and keys | X.509 (PEM, DER), public and private keys, OpenSSH keys, `authorized_keys`, `known_hosts` | rated on key and signature; ML-DSA and ML-KEM keys recognised as quantum-resistant |
 | Container images | OCI image layout, as a directory or an uncompressed tar | every layer digest verified, layers read in memory, files deleted in later layers still reported |
+| TLS servers | the group chosen for a ClientHello offering X25519MLKEM768, TLS version, certificate | only the first server message is read, so no session is set up |
+| SSH servers | key exchange and host key algorithms from `SSH_MSG_KEXINIT` | `mlkem768x25519-sha256` and `sntrup761x25519-sha512` count as post-quantum |
 
 Libraries covered by the 64 built-in rules:
 
@@ -88,7 +91,7 @@ Rules are TOML and validated on load, so a team can cover its own wrappers with 
 | Shor, key establishment | RSA encryption, ECDH, X25519, DH | high if shelf life + migration time > years to a CRQC, else medium |
 | Shor, signatures | RSA, ECDSA, Ed25519 | high if migration is too slow or a certificate outlives the CRQC date, else medium |
 | Grover | AES-128, AES of unknown size | low |
-| quantum-resistant | AES-256, SHA-2, SHA-3, ML-KEM, ML-DSA, SLH-DSA, X25519MLKEM768 | info (inventory) |
+| quantum-resistant | AES-256, SHA-2, SHA-3, ML-KEM, ML-DSA, SLH-DSA, X25519MLKEM768, `mlkem768x25519-sha256` | info (inventory) |
 
 The three numbers come from a `qready.toml` policy and can differ per path:
 
@@ -133,7 +136,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.2.0
+      - uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.3.0
         with:
           path: .
           fail-on: high
@@ -157,10 +160,11 @@ A scanner runs on untrusted input with access to source code and CI tokens, so i
 
 - Input handling: symlinks are never followed, files are reopened with `O_NOFOLLOW`, sizes and counts are capped, syntax trees are walked iteratively, PEM is parsed in linear time and a crash in one file does not stop the scan.
 - Images: blobs are hashed while read; a layer that cannot be fully read and verified (digest mismatch, broken compression, missing blob, a size cap reached) contributes nothing and makes the run exit with code 2, so a tampered or padded image cannot pass a gate; every index and manifest is read once and checked against its declared size; layer members with absolute paths, `..`, links or device types are skipped; unpacked size, layer count and descriptor count are capped; nothing is written to disk.
+- Network: probes contact only endpoints named on the command line (no ranges or patterns, at most 64), every read is bounded and under a deadline, the ML-KEM and X25519 keys in each hello are thrown away and no handshake is completed; an endpoint that cannot be checked makes the run exit with code 2.
 - Secrets: key material never enters a report.
 - Supply chain: dependencies locked with hashes and audited, every action pinned to a commit, Dependabot with a 7-day cooldown, CodeQL, Bandit, zizmor and actionlint in CI, OpenSSF Scorecard, and `qready` scans its own repository.
-- Tests: 191 tests, 92% branch coverage, mypy strict; fixtures for every language with exact expected findings; tests for hostile archives, index fan-out, digest tampering, XSS through scanned content and DNS rebinding.
-- Review: M3 went through two rounds of independent code review. They reported an index fan-out denial of service, ways to make a damaged image pass the gate and further defects in the dashboard, the store and the action; each was fixed with a regression test.
+- Tests: 299 tests, 94% branch coverage, mypy strict; fixtures for every language with exact expected findings; tests for hostile archives, index fan-out, digest tampering, XSS through scanned content, DNS rebinding and malformed TLS and SSH replies; the probes are also tested against real OpenSSL servers, including OpenSSL 3.5 accepting the X25519MLKEM768 share.
+- Review: M3 and M4 went through independent code review. For M3 it found an index fan-out denial of service, ways to make a damaged image pass the gate and defects in the dashboard, the store and the action. For M4 it found two ways for an unreadable endpoint to pass with exit code 0 and a timeout that grew with the number of DNS addresses. Each was fixed with a regression test.
 
 The [threat model](docs/threat-model.md) lists every threat and its status.
 
@@ -172,16 +176,16 @@ The [threat model](docs/threat-model.md) lists every threat and its status.
 | ✅ M1 | catalogue, risk model, certificate and key scanner, CycloneDX CBOM |
 | ✅ M2 | tree-sitter scanner for five languages, TOML rules, SARIF |
 | ✅ M3 | OCI image scanner, baselines, GitHub Action, local dashboard |
-| M4 | network probes: TLS ClientHello offering X25519MLKEM768, SSH KEXINIT |
+| ✅ M4 | network probes: TLS ClientHello offering X25519MLKEM768, SSH KEXINIT |
 | M5 | REST API for organisation-wide inventories, signed releases |
 
-Known limits: static detection sees what its rules describe; algorithm names built at runtime and key sizes set far from the algorithm are missed or reported without a size; zstd-compressed layers need Python 3.14. A clean report means no rule matched.
+Known limits: static detection sees what its rules describe; algorithm names built at runtime and key sizes set far from the algorithm are missed or reported without a size; zstd-compressed layers need Python 3.14; probes do not speak STARTTLS and cannot see SSH host key sizes. A clean report means no rule matched.
 
 ## Documentation
 
 | Document | Content |
 |---|---|
-| [User guide](docs/user-guide.md) | installation, every command and option, configuration, images, baselines, action, dashboard |
+| [User guide](docs/user-guide.md) | installation, every command and option, configuration, images, probes, baselines, action, dashboard |
 | [Rules and categories](docs/rules.md) | finding categories QR001 to QR100 and how to write rules |
 | [Design](docs/design.md) | architecture, data model, algorithms, milestones |
 | [Threat model](docs/threat-model.md) | assets, trust boundaries, STRIDE table, residual risks |

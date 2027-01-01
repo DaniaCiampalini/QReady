@@ -2,16 +2,16 @@
 
 | | |
 |---|---|
-| Status | M0 to M3 implemented; M4 and M5 proposed |
+| Status | M0 to M4 implemented; M5 proposed |
 | Owner | Dania Ciampalini |
-| Last update | 2026-12-30 |
-| Version | 0.2.0 |
+| Last update | 2027-01-01 |
+| Version | 0.3.0 |
 
 ## 1. Intent
 
 Organisations have to move their public key cryptography to post-quantum algorithms. The EU coordinated roadmap of June 2025 asks for a cryptographic inventory as the first step, and most teams cannot produce one: they do not know where RSA, ECDH or ECDSA sit in their code, their certificates and their container images.
 
-QuantumReady (`qready`) builds that inventory, records it as a CycloneDX 1.6 CBOM, rates every asset with Mosca's inequality and tells the team what to migrate first and to what. It runs as a CLI, as a GitHub Action on every pull request and as a local dashboard that shows progress over time.
+QuantumReady (`qready`) builds that inventory from code, certificates, images and live TLS and SSH endpoints, records it as a CycloneDX 1.6 CBOM, rates every asset with Mosca's inequality and tells the team what to migrate first and to what. It runs as a CLI, as a GitHub Action on every pull request and as a local dashboard that shows progress over time.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -23,14 +23,15 @@ Goals:
 4. Classify each asset (classically broken, Shor-vulnerable, Grover-weakened, quantum-resistant, unknown) with NIST security categories.
 5. Rate urgency with configurable Mosca parameters, per path where needed.
 6. Emit CycloneDX 1.6 and SARIF 2.1.0, both validated against the official schemas in the test suite.
-7. Stay safe on hostile input: archives, symlinks, huge files, malformed certificates, crafted file names.
+7. Tell whether a TLS or SSH endpoint accepts a hybrid post-quantum key exchange, without completing a handshake.
+8. Stay safe on hostile input: archives, symlinks, huge files, malformed certificates, crafted file names, malicious servers.
 
 Non-goals:
 
 - Proving that code has no weak cryptography; static rules miss names built at runtime.
 - Data flow analysis; a key size set after `getInstance` is not linked to the algorithm.
 - Changing code; the tool recommends, it does not rewrite.
-- Network scanning before M4.
+- Network discovery: probes contact only endpoints named on the command line, never ranges or patterns.
 
 Anti-goals, which count as failure even with green tests:
 
@@ -41,7 +42,7 @@ Anti-goals, which count as failure even with green tests:
 
 ## 3. Constraints
 
-- Free software only; scanning works offline.
+- Free software only; file and image scans work offline, probes contact only the named endpoints.
 - Python 3.12 or newer, typed with mypy strict.
 - Rules are data, so teams can extend detection without changing code.
 - Comments in code are short, lowercase and only where logic is not obvious; `ruff format` is not used because it rewrites them.
@@ -51,6 +52,10 @@ Anti-goals, which count as failure even with green tests:
 ```mermaid
 flowchart LR
   CLI[cli.py] --> APP[app/scan.py]
+  CLI --> PROBE[app/probe.py]
+  PROBE --> NET[probes: targets, tls, ssh]
+  PROBE --> CERTS
+  NET --> CORE
   ACTION[action.yml] --> CLI
   DASH[dashboard/app.py] --> HIST[app/history.py]
   CLI --> HIST
@@ -69,8 +74,9 @@ flowchart LR
 src/qready/
   core/        catalog, models, policy (TOML), risk (Mosca), fs (safe walk and read)
   scanners/    base protocol; certs; code/ (tree-sitter extraction, TOML rules, scanner); oci
+  probes/      targets (explicit endpoints), net (bounded socket I/O), tls, ssh
   reporters/   cbom (CycloneDX 1.6), sarif (2.1.0), text and JSON
-  app/         scan (directory and image use cases), history (store, baseline)
+  app/         scan (directory and image use cases), probe (network use case), history (store, baseline)
   dashboard/   FastAPI app, server-side SVG charts, Jinja2 templates, CSS
   cli.py       Typer entry point
 action.yml     composite GitHub Action
@@ -88,7 +94,7 @@ A `Finding` has:
 | `category` | `QR001` to `QR006` or `QR100` ([rules.md](rules.md)) |
 | `severity`, `reason` | from the risk model, the reason names the parameters used |
 | `algorithm` | name, family, primitive, status, key size, curve, mode, padding, hash, classical and NIST quantum levels, replacement |
-| `location` | POSIX path relative to the scan root (layer prefixed for images), line, column |
+| `location` | POSIX path relative to the scan root (layer prefixed for images, `tls://host:port` or `ssh://host:port` for probes), line, column |
 | `evidence` | the matched call or a generated description, at most 200 characters |
 | `certificate`, `key` | subject, issuer, validity, algorithms, fingerprints; never key material |
 
@@ -163,6 +169,34 @@ A composite action ([ADR-0008](adr/0008-github-action.md)): `astral-sh/setup-uv`
 
 CycloneDX components per distinct algorithm, certificate and key, with `evidence.occurrences` and cross references; SARIF with one rule per category, fingerprints and `security-severity`; JSON and text ([ADR-0003](adr/0003-cbom-and-sarif.md)).
 
+### 6.10 Network probes (`probes/`, `app/probe.py`)
+
+`qready probe` takes endpoints written as `tls://host[:port]`, `ssh://host[:port]` or a bare host (TLS on 443). Host names must be plain ASCII labels or IP addresses; ranges, CIDR blocks, wildcards, paths and user names are refused, duplicates are merged and at most 64 endpoints are accepted. Up to four endpoints are probed at once. Each connection has one deadline (5 s by default, 1 to 30 s) that covers connecting to at most four of the addresses the name resolves to and every read; name resolution itself uses the system resolver's timeout. Decision and sources: [ADR-0009](adr/0009-network-probes.md).
+
+TLS, per endpoint:
+
+1. A ClientHello offering only X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 and only TLS 1.3, with one X25519MLKEM768 key share built from a fresh ML-KEM-768 encapsulation key and X25519 key (RFC 10024). A ServerHello or HelloRetryRequest that selects a hybrid group means post-quantum support; an alert means none.
+2. A ClientHello offering X25519MLKEM768 first, then X25519, the NIST curves, X448 and FFDHE groups, with TLS 1.3 and TLS 1.2 ECDHE suites. The selected group, or the TLS version when it is 1.2 or older, is what an ordinary client gets.
+3. Only when neither hello got a usable answer: a hello without `supported_versions` or `key_share`, offering TLS 1.0 to 1.2 with RSA key transport, DHE and ECDHE suites, so servers that the first two cannot reach are still rated from the suite they pick.
+4. An ordinary handshake through Python's `ssl`, certificate checks off and every protocol version and cipher allowed, to read the leaf certificate, which is rated by the same code as certificate files.
+
+Only the first server message is read: records are capped at 2^14 + 256 bytes and the ServerHello at 8 KB, extensions may not repeat, the version, cipher suite and group must be among those offered, a TLS 1.3 reply must echo the session id and use a TLS 1.3 suite, the key share must have the length RFC 10024 or RFC 8446 gives for its group, and a HelloRetryRequest must ask for a group that had no share or carry a cookie. No session keys are ever derived.
+
+| Outcome | Category and severity |
+|---|---|
+| hybrid group selected in the second hello | QR100, info |
+| X25519MLKEM768 accepted in the first hello, classical chosen in the second although X25519MLKEM768 came first with a share | QR002, rated by the policy: clients that prefer the hybrid still do not get it |
+| only SecP256r1MLKEM768 or SecP384r1MLKEM1024 accepted, classical chosen in the second hello (where `qready` lists them after the classical groups) | QR002, at most medium: clients that list that group first get the hybrid |
+| no hybrid group accepted | QR002, rated by the Mosca policy like any key establishment |
+| TLS 1.2 only | QR002, rated on the suite's key exchange (ECDHE, DHE or RSA key transport): hybrid key exchange needs TLS 1.3 |
+| TLS 1.0 or 1.1 | QR001, critical (RFC 8996) |
+
+SSH, per endpoint: send an identification line, skip up to 32 preamble lines of at most 255 bytes, parse the server identification (RFC 4253 §4.2), read one binary packet of at most 35000 bytes and parse `SSH_MSG_KEXINIT` (§7.1), whose names must be printable ASCII of at most 64 characters. `mlkem768x25519-sha256` and `sntrup761x25519-sha512` (with or without `@openssh.com`) count as post-quantum. An empty key exchange or host key list is refused (RFC 4253 §7.1 requires at least one). If no post-quantum method is offered, the first classical method the server lists that RFC 9142 does not deprecate is rated as QR002; if none is recognised, a QR004 finding asks for manual review. `rsa1024-sha1` (MUST NOT), `diffie-hellman-group1-sha1`, `diffie-hellman-group-exchange-sha1` and the GSS-API SHA-1 methods (SHOULD NOT) add a QR001 finding each. Each host key algorithm is rated as a signature; `ssh-rsa` and `ssh-dss` are SHA-1 based and therefore QR001.
+
+Each hello is tried on its own, so a middlebox that drops one still leaves the others. Any endpoint that cannot be reached, times out, answers with something the parser refuses or accepts none of the three hellos is listed under `errors` (and printed in the text report) and makes the CLI exit with code 2 unless `--allow-errors` is given, so an unreadable endpoint never counts as a pass. An unexpected exception while rating one endpoint becomes an error for that endpoint.
+
+SARIF results for probes carry the endpoint URL as `artifactLocation.uri`. That is valid SARIF, but GitHub code scanning expects repository paths, so probe results are meant for the CBOM, the JSON report and the dashboard rather than for code scanning.
+
 ## 7. Quality gates
 
 | Gate | Tool |
@@ -183,7 +217,7 @@ CycloneDX components per distinct algorithm, certificate and key, with `evidence
 | M1 | catalogue, risk model, certificate and key scanner, CBOM | done |
 | M2 | tree-sitter scanner, TOML rules, SARIF | done |
 | M3 | OCI image scanner, baselines, store, GitHub Action, dashboard | done |
-| M4 | TLS probe (ClientHello offering X25519MLKEM768), SSH KEXINIT probe | proposed |
+| M4 | TLS probe (ClientHello offering X25519MLKEM768), SSH KEXINIT probe | done |
 | M5 | REST API for organisation-wide inventories, signed releases with provenance | proposed |
 
 ## 9. Open points
@@ -192,3 +226,4 @@ CycloneDX components per distinct algorithm, certificate and key, with `evidence
 - Language package archives inside images (wheels, jars) are not opened yet.
 - The dashboard reads at most the 60 latest scans for the trend chart; long histories need aggregation.
 - Release signing and provenance (M5) will let the action verify what it installs.
+- Probes do not handle STARTTLS, ALPN-specific endpoints or TLS client certificates, and SSH host key sizes stay unknown because the key exchange is never run.

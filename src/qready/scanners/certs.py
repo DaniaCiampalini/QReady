@@ -161,6 +161,59 @@ def _signature_algorithm(cert: x509.Certificate) -> Algorithm | None:
     return algo
 
 
+def certificate_finding(
+    cert: x509.Certificate,
+    *,
+    rel: str,
+    path: str,
+    line: int | None,
+    ctx: ScanContext,
+    scanner: str,
+) -> Finding:
+    """One finding for an X.509 certificate, rated by the weaker of its key and signature."""
+    pub = key_algorithm(cert.public_key(), signing=True)
+    sig = _signature_algorithm(cert)
+    not_after = cert.not_valid_after_utc
+    verdicts = []
+    if pub is not None:
+        verdicts.append(assess(pub, path, ctx.policy, valid_until=not_after, now=ctx.now))
+    if sig is not None:
+        verdicts.append(assess(sig, path, ctx.policy, valid_until=not_after, now=ctx.now))
+    if verdicts:
+        category, severity, reason = min(verdicts, key=lambda v: v[1].rank)
+    else:
+        category, severity, reason = (
+            Category.QUANTUM_UNSPECIFIED,
+            Severity.MEDIUM,
+            "certificate key algorithm not recognised; review manually",
+        )
+    subject = clip(cert.subject.rfc4514_string(), 200)
+    info = CertificateInfo(
+        subject=subject,
+        issuer=clip(cert.issuer.rfc4514_string(), 200),
+        serial=format(cert.serial_number, "x"),
+        not_before=cert.not_valid_before_utc,
+        not_after=not_after,
+        signature_algorithm=AlgorithmRecord.of(sig) if sig else None,
+        public_key_algorithm=AlgorithmRecord.of(pub) if pub else None,
+        fingerprint_sha256=cert.fingerprint(hashes.SHA256()).hex(),
+    )
+    return Finding(
+        id=fingerprint("cert", rel, info.fingerprint_sha256),
+        rule_id="cert-x509",
+        scanner=scanner,
+        category=category,
+        severity=severity,
+        reason=f"certificate {subject}: {reason}",
+        asset_type=AssetType.CERTIFICATE,
+        algorithm=AlgorithmRecord.of(pub) if pub else None,
+        location=Location(path=path, line=line),
+        evidence=clip(f"X.509 certificate, subject {subject}, expires {not_after.date()}"),
+        crypto_functions=["verify"],
+        certificate=info,
+    )
+
+
 class CertificateScanner:
     name = "certs"
 
@@ -223,46 +276,8 @@ class CertificateScanner:
         self, cert: x509.Certificate, source: SourceFile, line: int | None, ctx: ScanContext
     ) -> Finding:
         path = ctx.display_path(source.rel)
-        pub = key_algorithm(cert.public_key(), signing=True)
-        sig = _signature_algorithm(cert)
-        not_after = cert.not_valid_after_utc
-        verdicts = []
-        if pub is not None:
-            verdicts.append(assess(pub, path, ctx.policy, valid_until=not_after, now=ctx.now))
-        if sig is not None:
-            verdicts.append(assess(sig, path, ctx.policy, valid_until=not_after, now=ctx.now))
-        if verdicts:
-            category, severity, reason = min(verdicts, key=lambda v: v[1].rank)
-        else:
-            category, severity, reason = (
-                Category.QUANTUM_UNSPECIFIED,
-                Severity.MEDIUM,
-                "certificate key algorithm not recognised; review manually",
-            )
-        subject = clip(cert.subject.rfc4514_string(), 200)
-        info = CertificateInfo(
-            subject=subject,
-            issuer=clip(cert.issuer.rfc4514_string(), 200),
-            serial=format(cert.serial_number, "x"),
-            not_before=cert.not_valid_before_utc,
-            not_after=not_after,
-            signature_algorithm=AlgorithmRecord.of(sig) if sig else None,
-            public_key_algorithm=AlgorithmRecord.of(pub) if pub else None,
-            fingerprint_sha256=cert.fingerprint(hashes.SHA256()).hex(),
-        )
-        return Finding(
-            id=fingerprint("cert", source.rel, info.fingerprint_sha256),
-            rule_id="cert-x509",
-            scanner=self.name,
-            category=category,
-            severity=severity,
-            reason=f"certificate {subject}: {reason}",
-            asset_type=AssetType.CERTIFICATE,
-            algorithm=AlgorithmRecord.of(pub) if pub else None,
-            location=Location(path=path, line=line),
-            evidence=clip(f"X.509 certificate, subject {subject}, expires {not_after.date()}"),
-            crypto_functions=["verify"],
-            certificate=info,
+        return certificate_finding(
+            cert, rel=source.rel, path=path, line=line, ctx=ctx, scanner=self.name
         )
 
     def _public_key(

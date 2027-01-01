@@ -41,6 +41,7 @@ class ScanResult:
     new_ids: set[str] | None = None
     integrity_failures: int = 0
     unscanned_layers: list[str] = field(default_factory=list)
+    endpoints: list[str] | None = None
 
     def counts(self) -> dict[Severity, int]:
         tally = Counter(f.severity for f in self.findings)

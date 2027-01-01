@@ -17,6 +17,7 @@ def to_json(result: ScanResult) -> dict[str, Any]:
         "finished_at": result.finished_at.isoformat(),
         "summary": {s.value: n for s, n in result.counts().items()},
         "files_scanned": result.stats.files,
+        "endpoints": result.endpoints,
         "skipped": {
             "too_large": result.stats.skipped_large,
             "links_or_special": result.stats.skipped_special,
@@ -38,7 +39,11 @@ def to_json(result: ScanResult) -> dict[str, Any]:
 
 
 def to_text(result: ScanResult, *, include_info: bool = False) -> str:
-    lines = [f"qready {__version__}: {result.stats.files} files scanned in {result.target}"]
+    if result.endpoints is not None:
+        head = f"{len(result.endpoints)} endpoint(s) probed"
+    else:
+        head = f"{result.stats.files} files scanned in {result.target}"
+    lines = [f"qready {__version__}: {head}"]
     counts = result.counts()
     lines.append("  " + "  ".join(f"{s.value} {counts[s]}" for s in Severity))
     if result.new_ids is not None:
@@ -53,7 +58,10 @@ def to_text(result: ScanResult, *, include_info: bool = False) -> str:
     layers = len(result.unscanned_layers)
     if layers:
         lines.append(f"{layers} image layer(s) were not scanned (see errors in the JSON output)")
-    if len(result.errors) > layers:
+    if result.endpoints is not None:
+        #at most 64 endpoints, so every failure fits on screen
+        lines.extend(f"[ERROR   ] {where}: {error}" for where, error in result.errors)
+    elif len(result.errors) > layers:
         lines.append(f"{len(result.errors) - layers} files could not be analysed (see JSON output)")
     if result.truncated:
         lines.append("finding limit reached, output truncated")

@@ -2,15 +2,16 @@
 
 | | |
 |---|---|
-| Scope | `qready` CLI, image scanner, dashboard and GitHub Action, version 0.2.0 |
+| Scope | `qready` CLI, image scanner, network probes, dashboard and GitHub Action, version 0.3.0 |
 | Method | assets, actors, trust boundaries, STRIDE per boundary |
-| Last review | 2026-12-30 |
+| Last review | 2027-01-01 |
 
 ## Assets
 
 - Secrets that may sit in scanned content: private keys and tokens. The scanner sees them and must not spread them.
 - Integrity of the inventory. A missed or downgraded finding leaves vulnerable cryptography in place.
 - The host: a developer laptop or a CI runner that holds repository tokens.
+- The operator's standing: probing a system without permission can be unlawful, and probe traffic comes from the operator's address.
 
 ## Actors
 
@@ -18,6 +19,7 @@
 - Readers of published reports (SARIF in code scanning, CBOM and JSON artifacts).
 - A web page open in the user's browser while the dashboard runs.
 - A compromised dependency or GitHub Action.
+- A malicious or broken TLS or SSH server that a probe connects to.
 
 ## Trust boundaries
 
@@ -30,6 +32,7 @@
 | 5 | outputs leaving the machine | must not carry secrets |
 | 6 | dashboard socket | any process or web page that can reach loopback |
 | 7 | CI and registries | dependencies, actions, workflow inputs |
+| 8 | sockets opened by `qready probe` | every byte the server sends, timing, DNS answers |
 
 ## STRIDE analysis
 
@@ -62,6 +65,12 @@
 | Tampering: a `uv.toml` in the scanned workspace redirects the action's install | 7 | the action sets `UV_NO_CONFIG=1`, so uv ignores configuration files and installs from the action's own lock file | done |
 | Tampering: compromised dependency or action | 7 | `uv.lock` with hashes installed with `--locked`, `pip-audit`, actions pinned by SHA, Dependabot with a 7-day cooldown, Scorecard | done |
 | Spoofing: fake release of the action | 7 | signed releases with provenance | planned M5 |
+| Denial of service: a server that drips bytes, never answers or claims huge lengths, or a name with many addresses | 8 | one deadline per connection covers connecting to at most four addresses and every read; records capped at 2^14 + 256 bytes, ServerHello at 8 KB, SSH lines at 255 bytes and 32 lines, SSH packets at 35000 bytes | done, tested |
+| Tampering: a malformed reply crashes the run or is read as post-quantum support | 8 | every read goes through a bounds-checked reader; duplicate extensions, unknown versions, groups that were not offered and key shares of the wrong length are refused; anything refused is reported as an error, never as a finding | done, tested |
+| Tampering: an endpoint that cannot be checked is counted as a pass | 8 | errors make the CLI exit with code 2 unless `--allow-errors` is given; a server that accepts no hello, an SSH list that is empty or unrecognised, and an unexpected exception all end as errors or findings, never as silence (two such gaps were found in the M4 review) | done, tested |
+| Information disclosure: private keys or session secrets from probing | 8 | the hybrid and X25519 keys are generated per hello and discarded; no handshake is completed, so no session key exists | by design |
+| Elevation of privilege: server text injected into reports | 5, 8 | SSH names must be printable ASCII of at most 64 characters; evidence is clipped; text, SARIF and CBOM are serialised, and the dashboard escapes every value | done, tested |
+| Misuse: the tool used to sweep networks | 8 | only named endpoints, no ranges, CIDR blocks or patterns, at most 64 per run and 4 in parallel; the command help says to probe only authorised systems | by design |
 
 ## Residual risks
 
@@ -69,3 +78,4 @@
 - Static analysis has false negatives. A clean report means no rule matched.
 - Mosca parameters are assumptions. Severities change when they change, and every reason prints them.
 - The dashboard trusts the local user. Anyone with access to the machine can read the stored reports. A store directory created by `qready` is owner-only on POSIX; an existing directory keeps the permissions its owner chose, so pointing `--store` at a shared folder shares the reports.
+- Probes trust DNS. A name that resolves to an unexpected address is probed at that address; give an IP address when that matters. The certificate is read without validation because the goal is an inventory, not a trust decision.

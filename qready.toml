@@ -5,6 +5,11 @@ migration_years = 5
 crqc_years = 10
 fail_on = "high"
 
+# the TLS probe sends throwaway X25519 shares next to ML-KEM; nothing it protects outlives the probe
+[[policy.override]]
+paths = ["src/qready/probes/tls.py"]
+shelf_life_years = 0
+
 [scan]
 # tests generate classical keys and contain weak fixtures on purpose
 exclude = [".git/**", "**/.git/**", ".venv/**", "tests/**"]

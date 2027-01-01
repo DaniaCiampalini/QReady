@@ -89,6 +89,14 @@ FAMILIES: dict[str, Family] = {
         Family("ML-DSA", Primitive.SIGNATURE, Threat.NONE, "no change needed"),
         Family("SLH-DSA", Primitive.SIGNATURE, Threat.NONE, "no change needed"),
         Family("X25519MLKEM768", Primitive.KEM, Threat.NONE, "no change needed"),
+        Family("SecP256r1MLKEM768", Primitive.KEM, Threat.NONE, "no change needed"),
+        Family("SecP384r1MLKEM1024", Primitive.KEM, Threat.NONE, "no change needed"),
+        Family(
+            "sntrup761x25519",
+            Primitive.KEM,
+            Threat.NONE,
+            "mlkem768x25519-sha256, the NIST-standardised hybrid (OpenSSH 9.9 and later)",
+        ),
     )
 }
 
@@ -145,6 +153,8 @@ _PQC_LEVELS: dict[tuple[str, str], int] = {
     ("ML-DSA", "65"): 3,
     ("ML-DSA", "87"): 5,
     ("X25519MLKEM768", "768"): 3,
+    ("SecP256r1MLKEM768", "768"): 3,
+    ("SecP384r1MLKEM1024", "1024"): 5,
 }
 
 _MODES = {
@@ -162,6 +172,9 @@ _MODES = {
     "wrap",
     "eax",
 }
+
+
+_HYBRIDS = {"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "sntrup761x25519"}
 
 
 def _ffc_strength(bits: int) -> int:
@@ -192,7 +205,7 @@ class Algorithm:
         f = self.family.name
         if self.variant and f in {"ML-KEM", "ML-DSA"}:
             return f"{f}-{self.variant}"
-        if self.variant and f != "X25519MLKEM768":
+        if self.variant and f not in _HYBRIDS:
             return (
                 self.variant if self.family.primitive is Primitive.HASH else f"{f}-{self.variant}"
             )
@@ -318,6 +331,7 @@ def resolve(raw: str) -> Algorithm | None:
         return _resolve_transformation(text)
     t = _token(text)
     t = re.sub(r"^(evp-pkey-|nid-|evp-)", "", t)
+    t = t.removesuffix("@openssh.com")
     t = t.removesuffix("()").split(".")[-1] if "." in t and not t.startswith("1.") else t
     t = t.removesuffix("()")
     return _resolve_token(t)
@@ -428,4 +442,10 @@ def _resolve_token(t: str) -> Algorithm | None:
         return Algorithm(FAMILIES["SLH-DSA"], variant=(m.group(1) or "").lstrip("-") or None)
     if re.fullmatch(r"x25519-?mlkem-?768|mlkem-?768-?x25519(-sha256)?", t):
         return Algorithm(FAMILIES["X25519MLKEM768"], variant="768")
+    if re.fullmatch(r"secp256r1-?mlkem-?768", t):
+        return Algorithm(FAMILIES["SecP256r1MLKEM768"], variant="768")
+    if re.fullmatch(r"secp384r1-?mlkem-?1024", t):
+        return Algorithm(FAMILIES["SecP384r1MLKEM1024"], variant="1024")
+    if re.fullmatch(r"sntrup761-?x25519(-sha512)?", t):
+        return Algorithm(FAMILIES["sntrup761x25519"])
     return None
