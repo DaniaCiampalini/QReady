@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import ssl
 import time
@@ -35,6 +36,7 @@ from tests.probe_helpers import (
 )
 
 runner = CliRunner()
+REFUSED = r"(cannot connect|timed out while connecting)"
 CTX = ScanContext(policy=Config().policy, now=NOW)
 HAS_MLKEM_TLS = ssl.OPENSSL_VERSION_INFO >= (3, 5)
 
@@ -317,7 +319,8 @@ def test_probe_reports_refused_connection() -> None:
     sock.close()
     _, errors = tls.probe(local("tls", port), 2)
     assert errors
-    assert "cannot connect" in errors[0]
+    #windows retries a refused localhost connect for about two seconds, then times out
+    assert re.search(REFUSED, errors[0])
 
 
 def test_deadline_expires() -> None:
@@ -733,4 +736,4 @@ def test_cli_probe_without_certificate_and_error_listing(tmp_path: Path) -> None
         assert "cert-x509" not in res.output
         assert "QR003" not in res.output
     res = runner.invoke(app, ["probe", "ssh://127.0.0.1:1", "--timeout", "1"])
-    assert "[ERROR   ] ssh://127.0.0.1:1: cannot connect" in res.output
+    assert re.search(r"\[ERROR   \] ssh://127\.0\.0\.1:1: " + REFUSED, res.output)
