@@ -251,7 +251,7 @@ class CertificateScanner:
             fingerprint_sha256=cert.fingerprint(hashes.SHA256()).hex(),
         )
         return Finding(
-            id=fingerprint("cert", path, info.fingerprint_sha256),
+            id=fingerprint("cert", source.rel, info.fingerprint_sha256),
             rule_id="cert-x509",
             scanner=self.name,
             category=category,
@@ -287,7 +287,7 @@ class CertificateScanner:
             category, severity, reason = assess(algo, path, ctx.policy, now=ctx.now)
         fp = _spki_fingerprint(pub)
         return Finding(
-            id=fingerprint("pubkey", path, fp or label),
+            id=fingerprint("pubkey", source.rel, fp or label),
             rule_id="key-public",
             scanner=self.name,
             category=category,
@@ -326,7 +326,7 @@ class CertificateScanner:
         state = "encrypted" if encrypted else "unencrypted"
         name = algo.name if algo else "unknown algorithm"
         return Finding(
-            id=fingerprint("privkey", path, fp or f"{label}:{line}"),
+            id=fingerprint("privkey", source.rel, fp or label),
             rule_id="key-private",
             scanner=self.name,
             category=Category.EXPOSED_PRIVATE_KEY,

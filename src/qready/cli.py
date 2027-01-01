@@ -15,6 +15,7 @@ from typing import Annotated, Any
 import typer
 
 from qready import __version__
+from qready.app.history import HistoryError, apply_baseline, load_baseline, store_result
 from qready.app.scan import scan_path
 from qready.core.catalog import resolve
 from qready.core.fs import LimitExceededError
@@ -27,6 +28,7 @@ from qready.scanners.base import Scanner
 from qready.scanners.certs import CertificateScanner
 from qready.scanners.code.rules import RuleError, builtin_rules, load_rules
 from qready.scanners.code.scanner import CodeScanner
+from qready.scanners.oci import ImageError, is_oci_layout
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=f"qready {__version__}")
 
@@ -61,8 +63,29 @@ def scan(
     fail_on: Annotated[str | None, typer.Option(help="critical|high|medium|low|info|none")] = None,
     include_info: Annotated[bool, typer.Option(help="show quantum-resistant assets too")] = False,
     only: Annotated[str | None, typer.Option(help="comma separated: certs,code")] = None,
+    baseline: Annotated[
+        Path | None,
+        typer.Option(help="previous JSON report; only new findings fail", dir_okay=False),
+    ] = None,
+    store: Annotated[
+        Path | None, typer.Option(help="also save the JSON report here for the dashboard")
+    ] = None,
+    sarif_output: Annotated[
+        Path | None, typer.Option(help="also write SARIF to this file", dir_okay=False)
+    ] = None,
+    json_output: Annotated[
+        Path | None, typer.Option(help="also write the JSON report to this file", dir_okay=False)
+    ] = None,
+    allow_unscanned_layers: Annotated[
+        bool,
+        typer.Option(
+            help="do not fail when image layers are missing, unsupported or over a limit "
+            "(a digest mismatch always fails)"
+        ),
+    ] = False,
 ) -> None:
-    """Inventories cryptography under TARGET and rates its quantum risk."""
+    """Inventories cryptography under TARGET (a directory, a file or an OCI image layout
+    as a directory or tar) and rates its quantum risk."""
     try:
         cfg = load_config(config)
         ruleset = builtin_rules()
@@ -87,10 +110,21 @@ def scan(
         except ValueError as exc:
             raise _fail(f"invalid --fail-on value {raw_threshold!r}") from exc
 
+    if is_oci_layout(target):
+        typer.echo(f"{target} is an OCI image layout; scanning its layers", err=True)
     try:
+        known = load_baseline(baseline) if baseline is not None else None
         result = scan_path(target, cfg, scanners=[available[n] for n in names])
-    except LimitExceededError as exc:
+    except (LimitExceededError, ImageError, HistoryError) as exc:
         raise _fail(str(exc)) from exc
+    if known is not None:
+        apply_baseline(result, known)
+    if store is not None:
+        try:
+            saved = store_result(result, store)
+        except OSError as exc:
+            raise _fail(f"cannot write to {store}: {exc}") from exc
+        typer.echo(f"stored {saved.name}", err=True)
 
     payload: dict[str, Any] | str
     if fmt is Format.TEXT:
@@ -102,8 +136,47 @@ def scan(
     else:
         payload = to_sarif(result, include_info=include_info)
     _write(payload if isinstance(payload, str) else json.dumps(payload, indent=2), out)
+    if sarif_output is not None:
+        _write(json.dumps(to_sarif(result, include_info=include_info), indent=2), sarif_output)
+    if json_output is not None:
+        _write(json.dumps(to_json(result), indent=2), json_output)
+    if result.integrity_failures:
+        #a tampered layer could hide anything, so the run cannot count as a pass
+        typer.echo(
+            f"error: {result.integrity_failures} image layer(s) failed the digest check; "
+            "their findings were discarded",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    if result.unscanned_layers and not allow_unscanned_layers:
+        typer.echo(
+            f"error: {len(result.unscanned_layers)} image layer(s) could not be fully scanned "
+            "(see errors in the report); use --allow-unscanned-layers to accept this",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     if threshold is not None and result.fails(threshold):
         raise typer.Exit(code=1)
+
+
+@app.command()
+def dashboard(
+    store: Annotated[Path, typer.Option(help="directory written by scan --store")] = Path(
+        ".qready/scans"
+    ),
+    host: Annotated[str, typer.Option(help="loopback only")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1, max=65535)] = 8765,
+) -> None:
+    """Serves a read-only dashboard of stored scans on this machine."""
+    try:
+        from qready.dashboard.app import serve
+    except ImportError as exc:
+        raise _fail("the dashboard needs extra packages: pip install 'qready[dashboard]'") from exc
+    try:
+        typer.echo(f"qready dashboard on http://{host}:{port}/ (Ctrl+C to stop)", err=True)
+        serve(store, host, port)
+    except ValueError as exc:
+        raise _fail(str(exc)) from exc
 
 
 @app.command()

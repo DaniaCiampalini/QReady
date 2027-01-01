@@ -1,6 +1,6 @@
 # ADR-0004: Local read-only dashboard
 
-**Status:** Proposed
+**Status:** Accepted (implemented in 0.2.0)
 **Date:** 2026-12-30
 **Deciders:** Dania Ciampalini
 
@@ -10,7 +10,7 @@ Security leads want to see migration progress over time and filter thousands of 
 
 ## Decision
 
-`qready dashboard` runs a FastAPI application bound to 127.0.0.1 that reads scans stored as JSON (`qready scan --store`) and renders HTML on the server with Jinja2. No write routes, no authentication needed on loopback, Host header pinned to `127.0.0.1` and `localhost` against DNS rebinding, strict Content Security Policy, charts drawn as inline SVG on the server, no third-party scripts.
+`qready dashboard` runs a FastAPI application bound to 127.0.0.1 that reads scans stored as JSON (`qready scan --store`) and renders HTML on the server with Jinja2. No write routes, no authentication needed on loopback, Host header pinned to `127.0.0.1`, `localhost` and `[::1]` against DNS rebinding (by an own middleware, since Starlette's `TrustedHostMiddleware` mishandles bracketed IPv6), strict Content Security Policy, charts drawn as inline SVG on the server, no third-party scripts.
 
 ## Options Considered
 
@@ -48,5 +48,6 @@ Option A gives history and filtering with the smallest surface. Option C is chea
 
 ## Action Items
 
-1. [ ] `--store` option writing scans to `.qready/scans/`.
-2. [ ] Dashboard with Host check, CSP and template autoescape tests (including a path that contains `<script>`).
+1. [x] `--store` option writing scans to `.qready/scans/`.
+2. [x] Dashboard with Host check, CSP and template autoescape tests (with `<script>` injected through scanned code).
+3. [ ] Static HTML report from the same templates as a CI artifact.

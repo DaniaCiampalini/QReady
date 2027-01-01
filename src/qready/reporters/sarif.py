@@ -39,7 +39,7 @@ def _rule(category: Category) -> dict[str, Any]:
     }
 
 
-def _result(f: Finding, index: dict[Category, int]) -> dict[str, Any]:
+def _result(f: Finding, index: dict[Category, int], new_ids: set[str] | None) -> dict[str, Any]:
     region: dict[str, Any] = {}
     if f.location.line is not None:
         region["startLine"] = f.location.line
@@ -52,7 +52,7 @@ def _result(f: Finding, index: dict[Category, int]) -> dict[str, Any]:
     if f.algorithm is not None:
         props["algorithm"] = f.algorithm.name
         props["replacement"] = f.algorithm.replacement
-    return {
+    result: dict[str, Any] = {
         "ruleId": f.category.value,
         "ruleIndex": index[f.category],
         "level": _LEVEL[f.severity],
@@ -61,6 +61,9 @@ def _result(f: Finding, index: dict[Category, int]) -> dict[str, Any]:
         "partialFingerprints": {"qready/v1": f.id},
         "properties": props,
     }
+    if new_ids is not None:
+        result["baselineState"] = "new" if f.id in new_ids else "unchanged"
+    return result
 
 
 def to_sarif(result: ScanResult, *, include_info: bool = False) -> dict[str, Any]:
@@ -86,7 +89,7 @@ def to_sarif(result: ScanResult, *, include_info: bool = False) -> dict[str, Any
                         "rules": rules,
                     }
                 },
-                "results": [_result(f, index) for f in findings],
+                "results": [_result(f, index, result.new_ids) for f in findings],
                 "invocations": [
                     {
                         "executionSuccessful": not result.errors and not result.truncated,

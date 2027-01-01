@@ -7,14 +7,21 @@ on:
   schedule:
     - cron: "41 3 * * 2"
 
-permissions: read-all
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   analysis:
+    name: OpenSSF Scorecard
     runs-on: ubuntu-latest
     permissions:
-      security-events: write
-      id-token: write
+      contents: read # read the repository settings and files
+      actions: read # read workflow definitions for the token-permissions check
+      security-events: write # upload the SARIF results to code scanning
+      id-token: write # sign results published to the OpenSSF API
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

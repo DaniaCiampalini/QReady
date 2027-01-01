@@ -56,6 +56,9 @@ class ScanLimits(BaseModel):
     max_file_bytes: int = Field(default=5 * 1024**2, gt=0, le=1024**3)
     max_files: int = Field(default=200_000, gt=0)
     max_findings: int = Field(default=100_000, gt=0)
+    max_layers: int = Field(default=256, gt=0, le=4096)
+    max_layer_bytes: int = Field(default=4 * 1024**3, gt=0)
+    max_layer_unpacked_bytes: int = Field(default=8 * 1024**3, gt=0)
 
     def excluded(self, path: str) -> bool:
         return any(fnmatch.fnmatchcase(path, pattern) for pattern in self.exclude)

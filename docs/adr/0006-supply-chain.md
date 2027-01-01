@@ -26,4 +26,5 @@ A security scanner runs with access to source code and CI tokens. If its own dep
 ## Action Items
 
 1. [x] Lock, audit and pin.
+3. [x] zizmor and actionlint on workflows and `action.yml`; Dependabot cooldown of 7 days.
 2. [ ] Signed releases with provenance (M3).

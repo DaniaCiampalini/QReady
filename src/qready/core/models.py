@@ -139,7 +139,9 @@ class Finding(BaseModel):
 
 
 def fingerprint(*parts: str) -> str:
-    """Stable id that ignores line numbers, so moving code does not create a new finding."""
+    """Stable id from the path inside the scan root (or inside the layer), the rule and the
+    snippet. Line numbers and layer digests are left out, so moving code or rebuilding an
+    image does not turn known findings into new ones."""
     h = hashlib.sha256()
     for part in parts:
         h.update(part.encode("utf-8", "surrogateescape"))

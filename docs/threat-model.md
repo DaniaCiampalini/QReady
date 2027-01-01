@@ -1,48 +1,71 @@
 # Threat model
 
-Scope: QuantumReady as software that reads untrusted repositories, certificates and container images, and (from M3) serves a local dashboard.
+| | |
+|---|---|
+| Scope | `qready` CLI, image scanner, dashboard and GitHub Action, version 0.2.0 |
+| Method | assets, actors, trust boundaries, STRIDE per boundary |
+| Last review | 2026-12-30 |
 
 ## Assets
 
-- Secrets that may sit in the scanned tree: private keys, tokens. The scanner sees them and must not spread them.
+- Secrets that may sit in scanned content: private keys and tokens. The scanner sees them and must not spread them.
 - Integrity of the inventory. A missed or downgraded finding leaves vulnerable cryptography in place.
-- The host: a developer laptop or a CI runner with repository write tokens.
+- The host: a developer laptop or a CI runner that holds repository tokens.
 
 ## Actors
 
-- Author of a malicious repository or image that a CI job scans automatically, for example a pull request from a fork.
-- Someone who reads published reports (SARIF in code scanning, CBOM artifacts).
+- Author of a malicious repository, pull request or container image that a CI job scans automatically.
+- Readers of published reports (SARIF in code scanning, CBOM and JSON artifacts).
+- A web page open in the user's browser while the dashboard runs.
 - A compromised dependency or GitHub Action.
-- In M3, a web page in the user's browser trying to reach the local dashboard.
 
 ## Trust boundaries
 
-1. Files under the scan root, including names, links and archive members.
-2. Parsers: tree-sitter (C), OpenSSL behind `cryptography`, TOML.
-3. Outputs leaving the machine: SARIF, CBOM, JSON.
-4. The dashboard socket (M3).
-5. CI and the package registries.
+| # | Boundary | Untrusted side |
+|---|---|---|
+| 1 | files under the scan root | names, links, sizes, content |
+| 2 | image archives and layers | layout JSON, digests, tar members, compression |
+| 3 | parsers in native code | tree-sitter (C), OpenSSL behind `cryptography`, zlib |
+| 4 | configuration, rules, baselines, stored reports | every value |
+| 5 | outputs leaving the machine | must not carry secrets |
+| 6 | dashboard socket | any process or web page that can reach loopback |
+| 7 | CI and registries | dependencies, actions, workflow inputs |
 
 ## STRIDE analysis
 
-| Threat | Where | Mitigation | Status |
+| Threat | Boundary | Mitigation | Status |
 |---|---|---|---|
-| Information disclosure: private key copied into a report | outputs | only the SHA-256 of the public key and a fixed description are stored; a test checks that key bytes never appear in the serialised finding | done |
-| Information disclosure: secrets in evidence snippets | outputs | evidence is the matched call or a generated description, clipped to 200 characters | done; a call with a hard-coded key literal can still show part of it, documented |
-| Tampering: symlink to files outside the root (`/etc`, `~/.ssh`) | file input | walker never follows links; reader opens with `O_NOFOLLOW` and rechecks with `fstat` after the walk | done, tested |
-| Tampering: file replaced between walk and read | file input | reader rejects anything that is no longer a regular file or has grown past the limit | done, tested |
-| Denial of service: huge files, millions of files, endless findings | file input | limits on file size, file count and findings; source files over 2 MB skipped by the code scanner | done, tested |
-| Denial of service: deeply nested code | parser | iterative tree walk with a depth cap | done, tested |
-| Denial of service: pathological PEM or SSH content | parser | PEM markers found in one pass and paired by binary search (a 5 MB file of unmatched BEGIN lines took 123 s with a backtracking regex, now well under a second), blocks capped at 64 KB and 1000 per file | done, tested |
-| Elevation of privilege: code execution from scanned files | parser | nothing is imported, evaluated or executed; tree-sitter only builds syntax trees | done by design |
-| Tampering: one malformed file hides the rest of the inventory | app | scanner exceptions are caught per file and listed in the report; SARIF marks the run as not fully successful | done, tested |
-| Tampering: malicious config or rules file | config | size limits, strict schemas with unknown keys rejected, algorithms checked against the catalogue | done, tested |
-| Tampering: path traversal and link members in image layers | OCI (M3) | members normalised and confined to a virtual root, links and devices skipped, decompression ratio and total size capped, nothing written to disk | planned M3 |
-| Spoofing and CSRF against the dashboard | dashboard (M3) | loopback bind, Host header check, no state-changing routes, strict CSP | planned M3 |
-| Tampering: compromised dependency or action | build | `uv.lock` with hashes, `pip-audit`, Bandit, CodeQL, actions pinned by SHA, Dependabot, Scorecard | done in CI config |
+| Information disclosure: private key copied into a report | 5 | only the SHA-256 of the public key and a fixed description are stored; a test checks key bytes never appear in the serialised finding | done, tested |
+| Information disclosure: secrets in evidence snippets | 5 | evidence is the matched call or a generated description, at most 200 characters | done; a hard-coded key literal in a call can still show partly |
+| Tampering: symlink to files outside the root | 1 | walker never follows links; reader reopens with `O_NOFOLLOW` and rechecks with `fstat` | done, tested |
+| Tampering: file swapped between walk and read | 1 | reader refuses anything that is no longer a regular file or exceeds the size limit | done, tested |
+| Denial of service: huge or numerous files, endless findings | 1 | limits on file size, file count, findings; code scanner skips sources over 2 MB | done, tested |
+| Denial of service: deeply nested code | 3 | iterative tree walk with a depth cap | done, tested |
+| Denial of service: crafted PEM content | 3 | markers paired by binary search in linear time (a regex took 123 s on 5 MB before the fix); 64 KB and 1000 blocks per file | done, tested |
+| Elevation of privilege: execution of scanned content | 1, 2 | nothing is imported, evaluated or executed | by design |
+| Tampering: one malformed file hides the rest | 3 | exceptions caught per file and listed; SARIF marks the run as not fully successful | done, tested |
+| Tampering: modified layer content | 2 | every blob hashed while read; a mismatching layer contributes no findings and is reported | done, tested |
+| Tampering: path traversal, absolute paths, links and devices in layers | 2 | member names normalised, unsafe ones skipped, only regular files read, nothing written to disk | done, tested |
+| Tampering: duplicate members shadowing verified blobs in an archive | 2 | duplicate names abort the scan | done, tested |
+| Spoofing: invalid digests used to build blob paths | 2 | digests must match `sha256:` or `sha512:` hex patterns before any path is built | done, tested |
+| Denial of service: decompression bombs, many layers, deep indexes | 2 | caps on compressed and unpacked layer size, layer count, JSON size and index depth | done, tested |
+| Denial of service: index fan-out (one manifest referenced thousands of times, nested) | 2 | each index and manifest digest visited once; at most 4096 descriptors per index or manifest and 1024 manifests per image; blob size checked against the descriptor (found in the M3 review) | done, tested |
+| Tampering: a modified, truncated or padded layer hides a finding and the gate still passes | 2 | any layer not fully read and verified exits with code 2 after writing reports; broken streams are hashed to the end and reported as digest mismatches; `--allow-unscanned-layers` relaxes only missing, unsupported or oversized layers, never a mismatch (found in the second M3 review round) | done, tested |
+| Tampering: a SARIF file committed in a pull request is uploaded as if it were the scan result | 7 | the action deletes the SARIF path before scanning and uploads only what the scan wrote | done |
+| Tampering: malicious configuration, rules or baseline | 4 | size caps, strict schemas with unknown keys rejected, algorithm names checked, finding ids checked against a pattern | done, tested |
+| Tampering: path traversal through dashboard scan ids | 4, 6 | ids must match a fixed timestamp pattern; symlinked report files refused | done, tested |
+| Spoofing: DNS rebinding against the dashboard | 6 | own Host check allows only loopback names, IPv6 in brackets included | done, tested |
+| Tampering: cross-site request forgery | 6 | no state-changing routes; only `GET` | done, tested |
+| Elevation of privilege: XSS through scanned paths or code | 6 | autoescaped templates, CSP `default-src 'none'`, no scripts served | done, tested |
+| Information disclosure: dashboard reachable from the network | 6 | `serve` refuses non-loopback addresses | done, tested |
+| Elevation of privilege: script injection through action inputs | 7 | inputs passed only as environment variables; a test forbids expressions inside `run:` blocks; zizmor in CI | done, tested |
+| Tampering: a `uv.toml` in the scanned workspace redirects the action's install | 7 | the action sets `UV_NO_CONFIG=1`, so uv ignores configuration files and installs from the action's own lock file | done |
+| Tampering: compromised dependency or action | 7 | `uv.lock` with hashes installed with `--locked`, `pip-audit`, actions pinned by SHA, Dependabot with a 7-day cooldown, Scorecard | done |
+| Spoofing: fake release of the action | 7 | signed releases with provenance | planned M5 |
 
 ## Residual risks
 
-- tree-sitter grammars and OpenSSL are C code. A crafted file could trigger a bug there. Running scans of untrusted input inside a container without network is recommended. GitHub-hosted runners start each job in a fresh VM, which limits but does not remove the impact.
-- Static analysis has false negatives. A clean report means no rule matched, not that the code has no weak cryptography.
-- Mosca parameters are assumptions. Severity changes when they change, and reports print them for that reason.
+- tree-sitter grammars, OpenSSL and zlib are native code. A crafted file could trigger a bug there. Scan untrusted input in a container without network; GitHub-hosted runners start each job in a fresh VM, which limits but does not remove the impact.
+- Static analysis has false negatives. A clean report means no rule matched.
+- Mosca parameters are assumptions. Severities change when they change, and every reason prints them.
+- The dashboard trusts the local user. Anyone with access to the machine can read the stored reports. A store directory created by `qready` is owner-only on POSIX; an existing directory keeps the permissions its owner chose, so pointing `--store` at a shared folder shares the reports.

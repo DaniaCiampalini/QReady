@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ scan.target }} · qready{% endblock %}
+{% block content %}
+<p><a href="/">Overview</a></p>
+<h1>{{ scan.target }}</h1>
+<p class="muted">Scan {{ scan_id }}, finished {{ scan.finished_at.strftime("%Y-%m-%d %H:%M UTC") }}{% if scan.truncated %}, <strong>truncated</strong>{% endif %}</p>
+
+<form method="get" class="filters">
+  <label>Severity
+    <select name="severity">
+      <option value="">any</option>
+      {% for sev in severities %}<option value="{{ sev }}" {% if filters.severity and filters.severity.value == sev %}selected{% endif %}>{{ sev }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Category
+    <select name="category">
+      <option value="">any</option>
+      {% for code, title in categories.items() %}<option value="{{ code }}" {% if filters.category and filters.category.value == code %}selected{% endif %}>{{ code }} {{ title }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Path or text <input type="search" name="q" value="{{ filters.q }}" maxlength="200"></label>
+  <button type="submit">Filter</button>
+</form>
+
+<p class="muted">{{ total }} findings{% if total > rows|length %}, showing the first {{ rows|length }}{% endif %}</p>
+<table>
+  <thead><tr><th>Severity</th><th>Category</th><th>Location</th><th>Algorithm</th><th>Reason</th></tr></thead>
+  <tbody>
+  {% for f in rows %}
+    <tr>
+      <td><span class="pill sev-{{ f.severity.value }}">{{ f.severity.value }}</span>{% if f.id in new %} <span class="pill new">new</span>{% endif %}</td>
+      <td>{{ f.category.value }}</td>
+      <td><code>{{ f.location.path }}{% if f.location.line %}:{{ f.location.line }}{% endif %}</code></td>
+      <td>{{ f.algorithm.name if f.algorithm else "" }}</td>
+      <td>{{ f.reason }}<div class="evidence"><code>{{ f.evidence }}</code></div></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

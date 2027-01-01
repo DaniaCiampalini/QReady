@@ -1,0 +1,205 @@
+# User guide
+
+This guide covers everything needed to run QuantumReady (`qready`): installation, commands, configuration, image scanning, baselines, the GitHub Action and the dashboard.
+
+- [Installation](#installation)
+- [Commands](#commands)
+- [Configuration](#configuration)
+- [Scanning container images](#scanning-container-images)
+- [Baselines](#baselines)
+- [GitHub Action](#github-action)
+- [Dashboard](#dashboard)
+- [Output formats](#output-formats)
+- [Exit codes](#exit-codes)
+- [Troubleshooting](#troubleshooting)
+
+## Installation
+
+Requirements: Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
+
+```console
+$ git clone https://github.com/DaniaCiampalini/QReady && cd QReady
+$ uv sync                     # scanner only
+$ uv sync --extra dashboard   # scanner and dashboard
+$ uv run qready version
+```
+
+`uv sync` installs exactly the versions in `uv.lock`, with hashes. Development tools are in the `dev` extra (`uv sync --extra dev`).
+
+## Commands
+
+### `qready scan TARGET`
+
+Scans a directory, a single file or an OCI image layout (see [images](#scanning-container-images)).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-f, --format` | `text` | `text`, `json`, `cbom` (CycloneDX 1.6) or `sarif` (2.1.0) |
+| `-o, --output FILE` | stdout | where to write the main report |
+| `-c, --config FILE` | built-in policy | `qready.toml` with policy and scan limits |
+| `--rules FILE` | none | extra detection rules in TOML, added to the built-in ones |
+| `--fail-on LEVEL` | `fail_on` in config, else `high` | `critical`, `high`, `medium`, `low`, `info` or `none` |
+| `--include-info` | off | include quantum-resistant assets in text and SARIF output |
+| `--only LIST` | all | comma separated scanners: `certs`, `code` |
+| `--baseline FILE` | none | JSON report from an earlier scan; only findings not in it can fail the run |
+| `--store DIR` | none | also save the JSON report in `DIR` for the dashboard |
+| `--sarif-output FILE` | none | also write SARIF |
+| `--json-output FILE` | none | also write the JSON report |
+| `--allow-unscanned-layers` | off | do not fail when image layers are missing, unsupported or over a limit; a digest mismatch still fails |
+
+Examples:
+
+```console
+$ qready scan src --format sarif -o qready.sarif
+$ qready scan . -c qready.toml --json-output report.json --fail-on critical
+$ qready scan certs/ --only certs --include-info
+```
+
+### `qready explain NAME`
+
+Prints how an algorithm name found in code or configuration is interpreted: family, primitive, status, security levels and recommended replacement.
+
+```console
+$ qready explain SHA1withRSA
+$ qready explain NID_X9_62_prime256v1
+```
+
+### `qready dashboard`
+
+Serves the dashboard over scans stored with `--store`. Options: `--store DIR` (default `.qready/scans`), `--host` (loopback only, default `127.0.0.1`), `--port` (default `8765`).
+
+### `qready version`
+
+Prints the version.
+
+## Configuration
+
+`qready.toml` has two tables. Unknown keys are rejected, so typos fail loudly.
+
+```toml
+[policy]
+shelf_life_years = 10    # years data must stay confidential (0 to 200)
+migration_years = 5      # years your migration will take (0 to 100)
+crqc_years = 10          # your assumption of years until a CRQC (above 0, up to 100)
+fail_on = "high"         # critical | high | medium | low | info | none
+
+[[policy.override]]      # optional, any number, matched with shell globs on the path
+paths = ["services/payments/**", "archive/**"]
+shelf_life_years = 25
+migration_years = 8
+
+[scan]
+exclude = [".git/**", "**/.git/**", "vendor/**"]
+max_file_bytes = 5242880              # larger files are skipped and listed in the report
+max_files = 200000
+max_findings = 100000
+max_layers = 256                      # image layers
+max_layer_bytes = 4294967296          # compressed size of one layer
+max_layer_unpacked_bytes = 8589934592 # total unpacked size of one layer
+```
+
+How the policy changes severity is described in [design.md §6.4](design.md#64-risk-model-coreriskpy). The defaults are pessimistic on purpose; `crqc_years` belongs to your own threat assessment.
+
+## Scanning container images
+
+`qready scan` recognises an OCI image layout automatically, either as a directory containing `oci-layout` and `index.json` or as an uncompressed tar of such a directory. Ways to produce one:
+
+```console
+$ podman save --format oci-archive -o app.tar registry.example/app:1.4
+$ skopeo copy docker://registry.example/app:1.4 oci-archive:app.tar
+$ docker buildx build -o type=oci,dest=app.tar .
+$ docker save -o app.tar registry.example/app:1.4   # Docker Engine 25 and later write an OCI layout
+$ qready scan app.tar
+```
+
+What happens:
+
+1. `oci-layout` and `index.json` are read and validated.
+2. Every manifest reachable from the index is followed, including multi-platform indexes; layers shared between platforms are scanned once.
+3. Each layer is streamed from the archive, hashed while read and decompressed in memory. Regular files go through the same scanners as a directory scan; links, devices, absolute paths and `..` are skipped.
+4. A layer that cannot be fully read and verified has its findings discarded, is listed under `errors` and `unscanned_layers`, and makes the run exit with code 2 after the reports are written. This covers a digest mismatch, broken compression, a missing blob, a zstd layer on Python older than 3.14 and a layer over a size cap. `--allow-unscanned-layers` accepts the last three; a digest mismatch always fails.
+
+When the target is an image, `qready` says so on stderr. A source directory that contains an `oci-layout` file at its root is scanned as an image; the notice makes that visible.
+
+Findings are reported as `<first 12 hex of the layer digest>:/<path>`. Layers are scanned separately, so a private key deleted in a later layer is still reported: it can still be extracted from the image.
+
+Compressed outer archives (`.tar.gz`) are not supported; decompress them first. Layers compressed with zstd need Python 3.14.
+
+## Baselines
+
+A baseline lets a team adopt `qready` on a large codebase and block only new problems.
+
+```console
+$ qready scan . --json-output qready-baseline.json --fail-on none   # once, commit the file
+$ qready scan . --baseline qready-baseline.json                      # in CI
+```
+
+With a baseline, the text report marks new findings with `NEW`, the JSON report lists their ids under `new_findings`, SARIF results carry `baselineState` (`new` or `unchanged`) and only new findings count toward `--fail-on`. Finding ids do not include line numbers or image layer digests, so moving code or rebuilding an image does not create new findings; editing the flagged line does.
+
+## GitHub Action
+
+The repository root contains a composite action. Pin it to a release commit:
+
+```yaml
+- uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.2.0
+  with:
+    path: .
+```
+
+Inputs:
+
+| Input | Default | Meaning |
+|---|---|---|
+| `path` | `.` | directory, file or image layout to scan, relative to the workspace |
+| `config` | none | path to `qready.toml` |
+| `fail-on` | `high` | lowest severity that fails the job, or `none` |
+| `baseline` | none | earlier JSON report; only new findings fail |
+| `sarif-file` | `qready.sarif` | SARIF output path |
+| `json-file` | `qready.json` | JSON output path, usable as the next baseline |
+| `upload-sarif` | `true` | upload SARIF to code scanning |
+
+Outputs: `exit-code` (0, 1 or 2, see [exit codes](#exit-codes)), `sarif-file`, `json-file`. SARIF is uploaded whenever the scan wrote it, including when the job fails; a SARIF file already present at that path is deleted first, so a report committed in a pull request is never uploaded. `baseline` must differ from `sarif-file` and `json-file`.
+
+Permissions: the job needs `contents: read`, plus `security-events: write` when `upload-sarif` is on. For pull requests from forks GitHub does not grant `security-events: write`; set `upload-sarif: false` there and keep the SARIF as an artifact.
+
+How the action stays safe: it installs `qready` with `uv sync --locked` from the lock file shipped with the action and sets `UV_NO_CONFIG=1` so a `uv.toml` in the scanned workspace cannot change that install, passes every input to the script through environment variables rather than expression interpolation, and pins its own actions to commit SHAs. CI runs zizmor and actionlint on it.
+
+## Dashboard
+
+```console
+$ uv sync --extra dashboard
+$ qready scan . --store .qready/scans      # repeat after changes, e.g. nightly
+$ qready dashboard --store .qready/scans
+```
+
+Open http://127.0.0.1:8765/. The overview shows the latest scan by severity and by quantum status and a chart of the share of quantum-resistant algorithms across stored scans. Each scan page lists findings with reason, evidence and replacement and can be filtered by severity, category and text.
+
+The server only binds to loopback addresses, answers only `GET`, rejects requests whose `Host` header is not `127.0.0.1`, `localhost` or `::1`, and sends `Content-Security-Policy: default-src 'none'` with styles from its own origin only. Stored reports are validated before they are shown and every value from scanned files is escaped.
+
+## Output formats
+
+- **CycloneDX 1.6 CBOM** (`--format cbom`): one `cryptographic-asset` component per distinct algorithm, certificate and key. Every location is an `evidence.occurrences` entry. Certificates link to their signature algorithm and to a related-crypto-material component for the public key. Quantum status, replacement and worst severity are `qready:*` properties.
+- **SARIF 2.1.0** (`--format sarif`): one rule per category, one result per finding, `partialFingerprints.qready/v1` set to the finding id and `security-severity` set for GitHub's ordering. Quantum-resistant findings are left out unless `--include-info` is given.
+- **JSON** (`--format json`): summary, skipped files, errors, image details, `new_findings` and every finding with full detail. This is the format for baselines and the dashboard.
+- **Text**: a summary followed by one block per finding.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | no finding (or no new finding with a baseline) at or above the threshold |
+| 1 | at least one such finding |
+| 2 | invalid input (bad configuration, rules, baseline or image, a limit exceeded) or an image layer that was not fully scanned and verified |
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `invalid configuration in qready.toml` | an unknown key or a value out of range; the message names it |
+| `invalid rules in ...` | a rule without exactly one algorithm source, an unknown algorithm or a duplicate id |
+| `is not an uncompressed tar archive` | decompress `.tar.gz` images before scanning |
+| exit code 2 and a layer listed under `errors` with `does not match its digest` | the image is corrupted or was modified; its findings were discarded and the run is not a pass |
+| exit code 2 and `could not be fully scanned` | a layer is missing, zstd on old Python or over a cap; raise the cap in `[scan]` or pass `--allow-unscanned-layers` if that is acceptable |
+| layer error mentioning a missing blob | the layout references a blob it does not contain, which the spec allows; export the image again with all layers |
+| `the dashboard needs extra packages` | run `uv sync --extra dashboard` |
+| fewer findings than expected | the call is not covered by a rule or the algorithm name is built at runtime; add a rule with `--rules` |

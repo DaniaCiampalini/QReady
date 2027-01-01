@@ -83,7 +83,7 @@ class CodeScanner:
                     reason = f"{reason} (declared not for security use, review the claim)"
                 evidence = clip(call.text)
                 yield Finding(
-                    id=fingerprint(rule.id, path, algo.name, " ".join(call.text.split())),
+                    id=fingerprint(rule.id, source.rel, algo.name, " ".join(call.text.split())),
                     rule_id=rule.id,
                     scanner=self.name,
                     category=category,

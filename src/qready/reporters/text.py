@@ -23,7 +23,16 @@ def to_json(result: ScanResult) -> dict[str, Any]:
             "unreadable": result.stats.unreadable,
         },
         "errors": [{"path": p, "error": e} for p, e in result.errors],
+        "unscanned_layers": result.unscanned_layers,
         "truncated": result.truncated,
+        "image": None
+        if result.image is None
+        else {
+            "refs": result.image.refs,
+            "manifests": result.image.manifests,
+            "layers": [layer.digest for layer in result.image.layers],
+        },
+        "new_findings": None if result.new_ids is None else sorted(result.new_ids),
         "findings": [f.model_dump(mode="json") for f in result.findings],
     }
 
@@ -32,14 +41,20 @@ def to_text(result: ScanResult, *, include_info: bool = False) -> str:
     lines = [f"qready {__version__}: {result.stats.files} files scanned in {result.target}"]
     counts = result.counts()
     lines.append("  " + "  ".join(f"{s.value} {counts[s]}" for s in Severity))
+    if result.new_ids is not None:
+        lines.append(f"  {len(result.new_ids)} new since the baseline")
     for f in result.findings:
         if f.severity is Severity.INFO and not include_info:
             continue
         where = f.location.path + (f":{f.location.line}" if f.location.line else "")
-        lines.append(f"[{f.severity.value.upper():8}] {f.category.value} {where}")
+        tag = " NEW" if result.new_ids is not None and f.id in result.new_ids else ""
+        lines.append(f"[{f.severity.value.upper():8}] {f.category.value} {where}{tag}")
         lines.append(f"           {f.reason}")
-    if result.errors:
-        lines.append(f"{len(result.errors)} files could not be analysed (see JSON output)")
+    layers = len(result.unscanned_layers)
+    if layers:
+        lines.append(f"{layers} image layer(s) were not scanned (see errors in the JSON output)")
+    if len(result.errors) > layers:
+        lines.append(f"{len(result.errors) - layers} files could not be analysed (see JSON output)")
     if result.truncated:
         lines.append("finding limit reached, output truncated")
     return "\n".join(lines)

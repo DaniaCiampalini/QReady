@@ -1,0 +1,31 @@
+# Copy to .github/workflows/qready.yml in the repository you want to scan.
+name: qready
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: qready
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # lets the action upload SARIF to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # pin the action to a release commit, not a branch
+      - uses: DaniaCiampalini/QReady@<commit-sha> # v0.2.0
+        with:
+          path: .
+          fail-on: high

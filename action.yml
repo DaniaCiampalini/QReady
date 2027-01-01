@@ -1,0 +1,103 @@
+name: QuantumReady scan
+description: Inventory quantum-vulnerable cryptography, upload SARIF to code scanning and fail on risky findings
+author: Dania Ciampalini
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: Directory, file or OCI image layout (directory or tar) to scan, relative to the workspace
+    default: "."
+  config:
+    description: Path to a qready.toml policy file
+    default: ""
+  fail-on:
+    description: Lowest severity that fails the job (critical, high, medium, low, info, none)
+    default: high
+  baseline:
+    description: Previous JSON report; when set, only findings not in it can fail the job
+    default: ""
+  sarif-file:
+    description: Where to write the SARIF report
+    default: qready.sarif
+  json-file:
+    description: Where to write the JSON report, usable as the next baseline
+    default: qready.json
+  upload-sarif:
+    description: Upload the SARIF report to GitHub code scanning (needs security-events write permission)
+    default: "true"
+
+outputs:
+  exit-code:
+    description: 0 when nothing reached fail-on, 1 when something did, 2 for invalid input or a layer that failed its digest check
+    value: ${{ steps.scan.outputs.exit-code }}
+  sarif-file:
+    description: Path of the SARIF report
+    value: ${{ inputs.sarif-file }}
+  json-file:
+    description: Path of the JSON report
+    value: ${{ inputs.json-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        python-version: "3.12"
+
+    - name: Install qready from the locked dependencies of this action
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        #the workspace may come from a pull request; its uv.toml must not steer the install
+        UV_NO_CONFIG: "1"
+      run: uv sync --locked --project "$ACTION_PATH" --quiet
+
+    - name: Scan
+      id: scan
+      shell: bash
+      #inputs reach the script only through environment variables, never by interpolation
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        UV_NO_CONFIG: "1"
+        QR_PATH: ${{ inputs.path }}
+        QR_CONFIG: ${{ inputs.config }}
+        QR_FAIL_ON: ${{ inputs.fail-on }}
+        QR_BASELINE: ${{ inputs.baseline }}
+        QR_SARIF: ${{ inputs.sarif-file }}
+        QR_JSON: ${{ inputs.json-file }}
+      run: |
+        if [ -n "$QR_BASELINE" ] && { [ "$QR_BASELINE" = "$QR_SARIF" ] || [ "$QR_BASELINE" = "$QR_JSON" ]; }; then
+          echo "::error title=qready::baseline must not be the same file as sarif-file or json-file"
+          exit 2
+        fi
+        #a sarif already in the workspace (e.g. committed in a pull request) must never be uploaded
+        rm -f -- "$QR_SARIF"
+        args=(scan "$QR_PATH" --fail-on "$QR_FAIL_ON" --sarif-output "$QR_SARIF" --json-output "$QR_JSON")
+        if [ -n "$QR_CONFIG" ]; then args+=(--config "$QR_CONFIG"); fi
+        if [ -n "$QR_BASELINE" ]; then args+=(--baseline "$QR_BASELINE"); fi
+        set +e
+        uv run --project "$ACTION_PATH" --no-sync qready "${args[@]}"
+        code=$?
+        set -e
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ -f "$QR_SARIF" ]; then echo "sarif-written=true" >> "$GITHUB_OUTPUT"; fi
+        if [ "$code" -gt 1 ]; then exit "$code"; fi
+
+    - name: Upload SARIF
+      if: always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-written == 'true'
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: qready
+
+    - name: Fail on findings
+      if: steps.scan.outputs.exit-code == '1'
+      shell: bash
+      env:
+        QR_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        echo "::error title=qready::findings at or above '$QR_FAIL_ON' (see the code scanning alerts)"
+        exit 1

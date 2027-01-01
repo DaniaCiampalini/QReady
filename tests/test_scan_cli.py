@@ -110,3 +110,87 @@ def test_explain_and_version() -> None:
     assert json.loads(res.stdout)["status"] == "classically-broken"
     assert runner.invoke(app, ["explain", "banana"]).exit_code == 2
     assert runner.invoke(app, ["version"]).stdout.strip()
+
+
+def test_cli_baseline_store_and_extra_outputs(tree: Path, tmp_path: Path) -> None:
+    first = tmp_path / "first.json"
+    store = tmp_path / "store"
+    args = ["scan", str(tree), "--json-output", str(first), "--store", str(store)]
+    res = runner.invoke(app, [*args, "--fail-on", "none"])
+    assert res.exit_code == 0, res.output
+    assert len(list(store.glob("*.json"))) == 1
+    sarif = tmp_path / "out.sarif"
+    again = runner.invoke(
+        app, ["scan", str(tree), "--baseline", str(first), "--sarif-output", str(sarif)]
+    )
+    assert again.exit_code == 0, again.output
+    assert "0 new since the baseline" in again.stdout
+    results = json.loads(sarif.read_text(encoding="utf-8"))["runs"][0]["results"]
+    assert {r["baselineState"] for r in results} == {"unchanged"}
+    (tree / "new.py").write_text("import hashlib\nhashlib.md5()\n", encoding="utf-8")
+    assert runner.invoke(app, ["scan", str(tree), "--baseline", str(first)]).exit_code == 1
+
+
+def test_cli_rejects_bad_baseline_and_image(tree: Path, tmp_path: Path) -> None:
+    bad = tmp_path / "bad.json"
+    bad.write_text("[]", encoding="utf-8")
+    assert runner.invoke(app, ["scan", str(tree), "--baseline", str(bad)]).exit_code == 2
+    img = tmp_path / "img"
+    img.mkdir()
+    (img / "oci-layout").write_text("[]", encoding="utf-8")
+    res = runner.invoke(app, ["scan", str(img)])
+    assert res.exit_code == 2
+    assert "imageLayoutVersion" in res.output
+
+
+def test_cli_dashboard_refuses_public_bind(tmp_path: Path) -> None:
+    res = runner.invoke(app, ["dashboard", "--store", str(tmp_path), "--host", "0.0.0.0"])  # noqa: S104
+    assert res.exit_code == 2
+    assert "loopback" in res.output
+
+
+def test_cli_tampered_image_exits_2(tmp_path: Path) -> None:
+    from tests.oci_helpers import LAYER_TAR, build_layout, layer_tar, write_dir
+
+    files = build_layout([(layer_tar({"a.py": b"import hashlib\nhashlib.md5()\n"}), LAYER_TAR)],
+                         corrupt_layer=0)
+    root = write_dir(files, tmp_path / "img")
+    res = runner.invoke(app, ["scan", str(root), "--fail-on", "none"])
+    assert res.exit_code == 2
+    assert "failed the digest check" in res.output
+    assert "OCI image layout" in res.output
+
+
+def _image(tmp_path: Path, files: dict[str, bytes]) -> Path:
+    from tests.oci_helpers import LAYER_GZIP, build_layout, layer_tar, write_dir
+
+    return write_dir(build_layout([(layer_tar(files), LAYER_GZIP)]), tmp_path / "img")
+
+
+def test_cli_layer_over_unpacked_cap_fails_closed(tmp_path: Path) -> None:
+    root = _image(tmp_path, {"a.py": b"import hashlib\nhashlib.md5()\n", "pad": b"\0" * 5000})
+    cfg = tmp_path / "q.toml"
+    cfg.write_text("[scan]\nmax_layer_unpacked_bytes = 1000\n", encoding="utf-8")
+    res = runner.invoke(app, ["scan", str(root), "-c", str(cfg), "--fail-on", "low"])
+    assert res.exit_code == 2
+    assert "could not be fully scanned" in res.output
+    allowed = runner.invoke(
+        app, ["scan", str(root), "-c", str(cfg), "--fail-on", "low", "--allow-unscanned-layers"]
+    )
+    assert allowed.exit_code == 0
+    assert "1 image layer(s) were not scanned" in allowed.stdout
+
+
+def test_cli_missing_layer_fails_closed_but_tampering_always_fails(tmp_path: Path) -> None:
+    from tests.test_oci import _layer_blob
+
+    root = _image(tmp_path, {"a.py": b"import hashlib\nhashlib.md5()\n"})
+    blob = _layer_blob(root)
+    original = blob.read_bytes()
+    blob.unlink()
+    assert runner.invoke(app, ["scan", str(root)]).exit_code == 2
+    assert runner.invoke(app, ["scan", str(root), "--allow-unscanned-layers"]).exit_code == 0
+    blob.write_bytes(original[:-4] + b"\0\0\0\0")
+    res = runner.invoke(app, ["scan", str(root), "--allow-unscanned-layers", "--fail-on", "none"])
+    assert res.exit_code == 2
+    assert "failed the digest check" in res.output

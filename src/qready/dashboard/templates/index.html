@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ latest.target }}</h1>
+<p class="muted">Latest scan {{ latest.finished_at.strftime("%Y-%m-%d %H:%M UTC") }}, {{ latest.files_scanned }} files</p>
+
+<section class="cards">
+  {% for sev in severities %}
+  <a class="card sev-{{ sev }}" href="/scans/{{ latest_id }}?severity={{ sev }}">
+    <span class="n">{{ latest.summary.get(sev, 0) }}</span><span>{{ sev }}</span>
+  </a>
+  {% endfor %}
+  <div class="card"><span class="n">{{ "%.0f"|format(share) }}%</span><span>quantum-resistant</span></div>
+</section>
+
+<section>
+  <h2>Migration progress</h2>
+  <p class="muted">Share of detected algorithms that are quantum-resistant, per stored scan.</p>
+  <svg class="chart" viewBox="0 0 640 180" role="img" aria-label="share of quantum-resistant algorithms over time">
+    <line x1="24" y1="156" x2="616" y2="156" stroke="#bbb"/>
+    <line x1="24" y1="24" x2="616" y2="24" stroke="#eee"/>
+    <text x="4" y="28" font-size="10" fill="#666">100%</text>
+    <text x="10" y="160" font-size="10" fill="#666">0%</text>
+    {% if trend|length > 1 %}<polyline points="{{ trend_line }}" fill="none" stroke="#2a6f97" stroke-width="2"/>{% endif %}
+    {% for p in trend %}<circle cx="{{ '%.1f'|format(p.x) }}" cy="{{ '%.1f'|format(p.y) }}" r="3" fill="#2a6f97"><title>{{ p.label }}: {{ '%.0f'|format(p.value) }}%</title></circle>{% endfor %}
+  </svg>
+</section>
+
+<section>
+  <h2>Algorithms by status</h2>
+  <svg class="bars" viewBox="0 0 520 {{ 24 * status_counts|length + 8 }}" role="img" aria-label="algorithm count by quantum status">
+    {% for status, n in status_counts.items() %}
+    <text x="0" y="{{ 24 * loop.index0 + 18 }}" font-size="12">{{ status }}</text>
+    <rect x="160" y="{{ 24 * loop.index0 + 6 }}" width="{{ '%.1f'|format(status_bars[status]) }}" height="14" class="st-{{ status }}"/>
+    <text x="{{ '%.1f'|format(status_bars[status] + 166) }}" y="{{ 24 * loop.index0 + 18 }}" font-size="12">{{ n }}</text>
+    {% endfor %}
+  </svg>
+</section>
+
+<section>
+  <h2>Stored scans</h2>
+  <table>
+    <thead><tr><th>Scan</th><th>Target</th><th>Critical</th><th>High</th><th>Medium</th><th>Quantum-resistant</th></tr></thead>
+    <tbody>
+    {% for scan_id, s in scans %}
+      <tr>
+        <td><a href="/scans/{{ scan_id }}">{{ scan_id }}</a></td>
+        <td>{{ s.target }}</td>
+        <td>{{ s.summary.get("critical", 0) }}</td>
+        <td>{{ s.summary.get("high", 0) }}</td>
+        <td>{{ s.summary.get("medium", 0) }}</td>
+        <td>{{ "%.0f"|format(shares[scan_id]) }}%</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

@@ -10,11 +10,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   codeql:
+    name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-latest
     permissions:
-      security-events: write
+      security-events: write # upload CodeQL results to code scanning
     strategy:
       matrix:
         language: [python, actions]
@@ -29,6 +34,7 @@ jobs:
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
   audit:
+    name: dependency and source audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,3 +49,16 @@ jobs:
           uvx pip-audit -r requirements.txt --disable-pip --strict
       - name: bandit
         run: uvx bandit -r src -q
+
+  workflows:
+    name: workflow and action linting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: zizmor (security of workflows and of action.yml)
+        run: uvx zizmor@1.34.0 --offline --persona=pedantic .
+      - name: actionlint
+        run: uvx --from actionlint-py==1.7.12.25 actionlint .github/workflows/*.yml examples/*.yml

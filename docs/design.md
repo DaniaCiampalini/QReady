@@ -1,140 +1,194 @@
 # QuantumReady design
 
-Status: accepted for M0 to M2, proposed for M3 onwards.
-Owner: Dania Ciampalini.
-Last update: 2026-12-30.
+| | |
+|---|---|
+| Status | M0 to M3 implemented; M4 and M5 proposed |
+| Owner | Dania Ciampalini |
+| Last update | 2026-12-30 |
+| Version | 0.2.0 |
 
 ## 1. Intent
 
 Organisations have to move their public key cryptography to post-quantum algorithms. The EU coordinated roadmap of June 2025 asks for a cryptographic inventory as the first step, and most teams cannot produce one: they do not know where RSA, ECDH or ECDSA sit in their code, their certificates and their container images.
 
-QuantumReady (`qready`) builds that inventory. It scans source code, certificates, keys and (from M3) container images, records every cryptographic asset in a CycloneDX 1.6 CBOM, rates each one with Mosca's inequality and tells the team what to migrate first and to what.
+QuantumReady (`qready`) builds that inventory, records it as a CycloneDX 1.6 CBOM, rates every asset with Mosca's inequality and tells the team what to migrate first and to what. It runs as a CLI, as a GitHub Action on every pull request and as a local dashboard that shows progress over time.
 
-It runs in three places: on a laptop as a CLI, in every pull request as a GitHub Action that uploads SARIF to code scanning, and as a local dashboard that shows how the inventory changes over time.
+## 2. Goals, non-goals, anti-goals
 
-## 2. Goals
+Goals:
 
-1. Find cryptography in Python, Java, Go, C and JavaScript code with a real parser, not text search, and record file, line and column.
-2. Read X.509 certificates, public and private keys and SSH keys without ever storing key material.
-3. Classify every asset: classically broken, quantum-vulnerable (Shor), weakened (Grover), quantum-resistant or unknown, with NIST security categories.
-4. Rate urgency per asset with configurable Mosca parameters, per path where needed.
-5. Produce standard outputs that other tools already read: CycloneDX 1.6 CBOM and SARIF 2.1.0, both validated against the official schemas in the test suite.
-6. Be safe to run on untrusted input: hostile archives, symlinks, huge files and malformed certificates.
+1. Find cryptography in Python, Java, Go, C and JavaScript with a real parser, with file, line and column.
+2. Read certificates, public and private keys and SSH keys without storing key material.
+3. Scan container images layer by layer, verifying every digest.
+4. Classify each asset (classically broken, Shor-vulnerable, Grover-weakened, quantum-resistant, unknown) with NIST security categories.
+5. Rate urgency with configurable Mosca parameters, per path where needed.
+6. Emit CycloneDX 1.6 and SARIF 2.1.0, both validated against the official schemas in the test suite.
+7. Stay safe on hostile input: archives, symlinks, huge files, malformed certificates, crafted file names.
 
-## 3. Non-goals
+Non-goals:
 
-- Proving that code is free of weak cryptography. Static detection misses dynamic algorithm names and wrappers it has no rule for.
-- Data flow analysis. `KeyPairGenerator.getInstance("RSA")` followed by `initialize(1024)` is reported as RSA without a size.
-- Rewriting code. The tool recommends replacements; it does not apply them.
-- Network scanning in v1. The TLS and SSH probes are planned for M4.
+- Proving that code has no weak cryptography; static rules miss names built at runtime.
+- Data flow analysis; a key size set after `getInstance` is not linked to the algorithm.
+- Changing code; the tool recommends, it does not rewrite.
+- Network scanning before M4.
 
-## 4. Anti-goals
+Anti-goals, which count as failure even with green tests:
 
-The project fails, even with every test green, if:
+- a report that contains key material;
+- a high severity without a reason a reviewer can check;
+- executing, importing or evaluating scanned content;
+- presenting default thresholds as facts about when quantum computers will arrive.
 
-- a report contains private key material or enough of it to reconstruct a key;
-- a high severity verdict appears without a reason a reviewer can check;
-- the tool executes, imports or evaluates scanned code;
-- default thresholds are presented as facts about when quantum computers will arrive.
+## 3. Constraints
 
-## 5. Constraints
+- Free software only; scanning works offline.
+- Python 3.12 or newer, typed with mypy strict.
+- Rules are data, so teams can extend detection without changing code.
+- Comments in code are short, lowercase and only where logic is not obvious; `ruff format` is not used because it rewrites them.
 
-- Free software only, runs offline. The only network access in v1 is the dependency install.
-- Python 3.12+, typed with mypy strict, so contributors from security teams can read it.
-- Rules must be data, so a team can add detection for an internal wrapper without a code change.
+## 4. Architecture
 
-## 6. Architecture
+```mermaid
+flowchart LR
+  CLI[cli.py] --> APP[app/scan.py]
+  ACTION[action.yml] --> CLI
+  DASH[dashboard/app.py] --> HIST[app/history.py]
+  CLI --> HIST
+  APP --> FS[core/fs.py]
+  APP --> OCI[scanners/oci.py]
+  APP --> CERTS[scanners/certs.py]
+  APP --> CODE[scanners/code]
+  CERTS --> CORE[core: catalog, risk, models, policy]
+  CODE --> CORE
+  CLI --> REP[reporters: cbom, sarif, text]
+  REP --> CORE
+  HIST --> REP
+```
 
 ```
 src/qready/
-  core/        catalog (algorithm names to families, status, NIST levels),
-               models (Finding and friends), policy (TOML config), risk (Mosca),
-               fs (walker and reader that never follow links)
-  scanners/    base protocol; certs; code/ (tree-sitter extraction, TOML rules, scanner);
-               oci (M3)
+  core/        catalog, models, policy (TOML), risk (Mosca), fs (safe walk and read)
+  scanners/    base protocol; certs; code/ (tree-sitter extraction, TOML rules, scanner); oci
   reporters/   cbom (CycloneDX 1.6), sarif (2.1.0), text and JSON
-  app/         scan use case: walk, dispatch to scanners, collect, sort, deduplicate
+  app/         scan (directory and image use cases), history (store, baseline)
+  dashboard/   FastAPI app, server-side SVG charts, Jinja2 templates, CSS
   cli.py       Typer entry point
-  dashboard/   (M3) local read-only web UI over stored scans
+action.yml     composite GitHub Action
 ```
 
-Dependencies point inward: scanners and reporters import `core`, `app` imports scanners, the CLI and the dashboard import `app` and reporters. `core` imports nothing from the outer layers.
+Dependency rule: `core` imports nothing from the other packages. Scanners and reporters depend on `core`; `app` depends on scanners and reporters; the CLI and the dashboard depend on `app`. Decision: [ADR-0001](adr/0001-architecture.md).
 
-### 6.1 The catalogue
+## 5. Data model
 
-`core/catalog.py` maps a name as it appears in code or in a certificate (`"SHA256withRSA"`, `"aes-128-cbc"`, `NID_X9_62_prime256v1`, `"ML-KEM-768"`) to an `Algorithm` value: family, key size, curve, mode, padding and hash. From that value it derives:
+A `Finding` has:
 
-- status: classically broken if the family is broken (MD5, SHA-1, DES, 3DES, RC4, Blowfish), if the key is below the minimum (RSA, DH and DSA under 2048 bits), if the mode is ECB or if a signature uses SHA-1 or MD5; quantum-vulnerable for every Shor target; weakened for symmetric keys under 192 bits; resistant otherwise;
+| Field | Content |
+|---|---|
+| `id` | SHA-256 prefix of rule, path, algorithm and normalised snippet, without line number; identical snippets in one file get `-2`, `-3` |
+| `category` | `QR001` to `QR006` or `QR100` ([rules.md](rules.md)) |
+| `severity`, `reason` | from the risk model, the reason names the parameters used |
+| `algorithm` | name, family, primitive, status, key size, curve, mode, padding, hash, classical and NIST quantum levels, replacement |
+| `location` | POSIX path relative to the scan root (layer prefixed for images), line, column |
+| `evidence` | the matched call or a generated description, at most 200 characters |
+| `certificate`, `key` | subject, issuer, validity, algorithms, fingerprints; never key material |
+
+## 6. Components
+
+### 6.1 Catalogue (`core/catalog.py`)
+
+Maps a name as written (`"SHA256withRSA"`, `"aes-128-cbc"`, `NID_X9_62_prime256v1`, `"ML-KEM-768"`) to an `Algorithm` value and derives:
+
+- status: classically broken for MD5, SHA-1, DES, 3DES, RC4, RC2, Blowfish, ECB mode, SHA-1 or MD5 signatures and RSA, DH or DSA below 2048 bits; Shor-vulnerable for RSA, DH, DSA and elliptic curves; Grover-weakened for symmetric keys below 192 bits; resistant otherwise;
 - classical strength from NIST SP 800-57 Part 1;
-- NIST quantum category (0 for anything Shor breaks);
-- a replacement that depends on use: ML-KEM-768 (FIPS 203) for key establishment, ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205) for signatures, AES-256-GCM for weak ciphers, SHA-256 or SHA3-256 for weak hashes.
+- NIST quantum category (0 for anything Shor breaks; 1, 3, 5 for AES-128, 192, 256; 2 and 4 for SHA-256 and SHA-384 collisions; the FIPS 203, 204 and 205 levels for ML-KEM, ML-DSA and SLH-DSA);
+- a replacement that depends on use: ML-KEM-768 for key establishment, ML-DSA-65 or SLH-DSA for signatures, AES-256-GCM for weak ciphers, SHA-256 or SHA3-256 for weak hashes. An RSA cipher transformation (`RSA/ECB/OAEP...`) counts as encryption.
 
-### 6.2 Code scanning
+### 6.2 Code scanner (`scanners/code`)
 
-Each language has a tree-sitter grammar from PyPI. The extractor walks the syntax tree iteratively (no recursion, depth capped) and emits `Call` values: callee as written, positional and keyword arguments, string and integer literals, line and column. JavaScript object literals become keyword arguments, so `{ modulusLength: 2048 }` is read like a Python keyword.
+tree-sitter grammars from PyPI parse each file. The extractor walks the tree iteratively with a depth cap and emits calls with literal arguments; JavaScript object literals become keyword arguments. Python and JavaScript import aliases are expanded before matching ([ADR-0002](adr/0002-tree-sitter-detection.md)).
 
-Import aliases are expanded before matching. For Python the extractor reads `import` and `from ... import` statements; for JavaScript it reads `require('crypto')` and `import` forms, including destructuring and renames.
+Rules (`rules.toml`, 64 built in) are validated by Pydantic at load time: every fixed algorithm must exist in the catalogue, each rule has exactly one algorithm source and ids are unique. Calls marked `usedforsecurity=False` are downgraded to low with a note instead of being dropped.
 
-Rules live in `scanners/code/rules.toml` and are validated by Pydantic when loaded: every fixed algorithm must exist in the catalogue, every rule needs exactly one source for the algorithm name and ids must be unique. A rule names callees (exact, dotted suffix or glob) and says where to read the algorithm, key size, curve and mode. Users can load extra rules with `--rules`.
+### 6.3 Certificate and key scanner (`scanners/certs.py`)
 
-Python calls with `usedforsecurity=False` are downgraded to low severity with a note, because Python defines that flag for non-security hashing.
+PEM markers are found in one pass and paired by binary search, which keeps hostile input linear (a backtracking regex took 123 s on a crafted 5 MB file). DER is tried for `.der`, `.cer` and `.crt`. SSH public keys are read with option prefixes. A certificate is rated on the worse of its key and signature and raised to high when it stays valid beyond the assumed CRQC date. Private keys are reported as exposed with the SHA-256 of their public part only. ML-DSA and ML-KEM key classes are detected when the installed `cryptography` has them.
 
-### 6.3 Certificate and key scanning
+### 6.4 Risk model (`core/risk.py`)
 
-PEM blocks are found with a bounded regular expression and parsed with `cryptography`. DER is tried for `.der`, `.cer` and `.crt` files without PEM. SSH public keys are read from `authorized_keys`, `known_hosts` and `.pub` style lines, including option prefixes.
+For a Shor-vulnerable asset with shelf life x, migration time y and time to a CRQC z:
 
-A certificate produces one finding whose severity is the worse of its public key and its signature algorithm. A certificate still valid after the assumed CRQC date is rated high. Private keys are reported as exposed (critical if unencrypted, high if encrypted); only the SHA-256 of the public key is stored. ML-DSA and ML-KEM keys are recognised when the installed `cryptography` supports them.
-
-### 6.4 Risk model
-
-For an asset that Shor's algorithm breaks, with shelf life x, migration time y and time to a cryptographically relevant quantum computer z (all in years, configurable globally and per path glob):
-
-- key establishment and encryption: high if x + y > z, medium otherwise, because recorded traffic can be decrypted later;
-- signatures: high if y ≥ z or if the certificate stays valid beyond now + z, medium otherwise, because forgery only matters once a CRQC exists;
-- public key algorithms of unknown use: treated as key establishment, the cautious choice.
-
-The defaults (x = 10, y = 5, z = 10) are pessimistic on purpose. The documentation states that z belongs to the organisation's own threat assessment.
-
-### 6.5 Findings and identity
-
-A finding carries category (QR001 to QR006, QR100), severity, reason, algorithm record, location, short evidence and, for certificates and keys, structured details. Its id is a hash of rule, path, algorithm and normalised snippet, without the line number, so moving code does not create a new alert. Identical snippets in one file get an ordinal suffix.
-
-### 6.6 Outputs
-
-- CycloneDX 1.6: one component per distinct algorithm, certificate and key, with `evidence.occurrences` for every location. Certificates link to their signature algorithm and to a related-crypto-material component for the public key. Quantum status, replacement and worst severity go in `qready:` properties.
-- SARIF 2.1.0: one rule per category, one result per finding, `partialFingerprints` set to the finding id, `security-severity` set so GitHub orders alerts sensibly. Info findings are left out unless asked for.
-- JSON and text for people and scripts.
-
-Exit codes: 0 when nothing reaches the threshold, 1 when something does, 2 for bad input or configuration.
-
-## 7. GitHub Action (M3)
-
-A composite action installs qready from the tagged release, scans the checkout, uploads SARIF with `github/codeql-action/upload-sarif` and fails the job on findings at or above `fail-on`. A `baseline` input takes a previous JSON report; only findings whose id is not in the baseline count toward failure, so a team can adopt the tool on a legacy codebase and block only new weak cryptography.
-
-## 8. Dashboard (M3)
-
-See ADR-0004. `qready dashboard` serves a read-only web UI on 127.0.0.1 from scans stored with `qready scan --store`. It shows:
-
-- the current inventory by status and severity, filterable by path and algorithm;
-- migration progress over time (share of assets that are quantum-resistant per scan);
-- for each finding, the reason, the evidence and the recommended replacement;
-- the Mosca parameters in force, so nobody mistakes them for facts.
-
-Security choices: bound to loopback by default, no write endpoints, server-rendered HTML with a strict Content Security Policy and no third-party scripts, scan files validated with the same Pydantic models as the CLI output.
-
-## 9. Milestones
-
-| Milestone | Content | Exit criterion |
+| Use | High when | Otherwise |
 |---|---|---|
-| M0 | repository, CI, lint, types, audits | CI green on a clean clone |
-| M1 | catalogue, risk model, certificate and key scanner, CBOM | CBOM validates against CycloneDX 1.6; no key material in any output |
-| M2 | tree-sitter scanner for five languages, TOML rules, SARIF | fixtures in every language give the expected findings; SARIF validates against the OASIS schema |
-| M3 | OCI image scanner, GitHub Action with baseline, dashboard | action blocks a PR that adds MD5; dashboard shows two scans of the same repo |
-| M4 | TLS probe (X25519MLKEM768 in ClientHello), SSH KEXINIT probe | probe correctly reports hybrid support on a test server |
-| M5 | REST API for organisation-wide inventories | API passes its own security test suite |
+| key establishment, encryption | x + y > z (recorded traffic can be decrypted later) | medium |
+| signatures | y ≥ z, or a certificate is valid beyond now + z | medium |
+| unknown use | treated as key establishment | medium |
 
-## 10. Open points
+Classically broken assets are always critical, Grover-weakened ones low and resistant ones info. Defaults x = 10, y = 5, z = 10 are pessimistic; per-path overrides use shell globs ([ADR-0005](adr/0005-risk-model.md)).
 
-- C++ and TypeScript need their own grammars; today `.cpp` and `.ts` are skipped.
-- Java key sizes set after `getInstance` are not linked to the algorithm without data flow.
-- The OCI scanner must decide how deep to go into language package archives (wheels, jars) inside images.
+### 6.5 Image scanner (`scanners/oci.py`, `app/scan.py`)
+
+Follows the [OCI image layout](https://github.com/opencontainers/image-spec/blob/main/image-layout.md): `oci-layout`, `index.json`, blobs at `blobs/<alg>/<encoded>` whose content must match the digest ([ADR-0007](adr/0007-oci-image-scanning.md)).
+
+1. The store is a directory (opened with `O_NOFOLLOW`, no symlinks on the path) or an uncompressed tar whose regular members are indexed once; duplicate member names abort the scan because a second copy could shadow the verified one.
+2. Index and manifest blobs are read up to 4 MB, checked against the size in their descriptor, hashed and parsed. Each digest is visited once, so a descriptor repeated thousands of times costs one read; at most 4096 descriptors per index or manifest, 1024 indexes and manifests per image and an index depth of 3 are accepted. Unknown media types are skipped as the spec requires.
+3. Each distinct layer is streamed through a hashing reader into `tarfile` stream mode and decompressed in memory. Members are kept only if they are regular files with a safe relative path; whiteouts are skipped; unpacked size and file size are capped.
+4. Findings from a layer are buffered (up to the remaining `max_findings`) and kept only if the layer digest matches after the whole blob is read. Files of a discarded layer do not count toward the totals.
+5. A layer that is not fully read and verified makes the CLI exit with code 2 after the reports are written. When decompression fails, the rest of the blob is still hashed, so tampering is reported as a digest mismatch. Missing blobs, zstd layers on older Python and layers over a size cap are accepted only with `--allow-unscanned-layers`; a digest mismatch always fails.
+
+Finding ids are computed from the path inside the layer, not from the layer digest, so baselines keep working when an image is rebuilt. The displayed location keeps the digest prefix.
+
+Python's documentation notes that extraction filters do not prevent denial of service, so these limits are explicit, and nothing is ever extracted to disk.
+
+### 6.6 Baselines and history (`app/history.py`)
+
+A baseline is an earlier JSON report. Findings whose id is not in it are new; only new findings count toward `--fail-on`, SARIF results get `baselineState` and the JSON report lists `new_findings`. `--store DIR` writes the JSON report atomically to `DIR/<UTC timestamp>-<random>.json`. A store directory created by `qready` is owner-only (mode 0700); an existing directory keeps its permissions. Reading back validates the file name against a strict pattern, refuses symlinks, caps the size and validates the content with the same Pydantic models.
+
+### 6.7 Dashboard (`dashboard/`)
+
+FastAPI with server-rendered Jinja2 templates and SVG charts computed on the server ([ADR-0004](adr/0004-dashboard.md)):
+
+- `serve` refuses any host other than `127.0.0.1`, `::1` and `localhost`; Uvicorn runs without proxy headers, server header or access log and with a concurrency limit;
+- a middleware rejects every request whose `Host` header is not `127.0.0.1`, `localhost` or `[::1]` (with an optional port), which defeats DNS rebinding. Starlette's `TrustedHostMiddleware` is not used because it splits the header on the first colon and rejects `[::1]:8765`;
+- stored reports are cached by modification time and size, so a page load does not re-parse unchanged files;
+- empty filter values from the form mean "any"; unknown values get a 400 page;
+- only `GET` routes exist; OpenAPI and docs endpoints are disabled;
+- every response carries `Content-Security-Policy: default-src 'none'; style-src 'self'; ...`, `nosniff`, `no-referrer`, `no-store` and same-origin policies;
+- templates end in `.html`, so Starlette's `select_autoescape()` escapes every value; a test injects `<script>` through scanned code and checks it is escaped.
+
+### 6.8 GitHub Action (`action.yml`)
+
+A composite action ([ADR-0008](adr/0008-github-action.md)): `astral-sh/setup-uv` pinned by SHA, `uv sync --locked --project "$GITHUB_ACTION_PATH"` to install exactly the locked dependencies, one scan that writes SARIF and JSON, `upload-sarif` pinned by SHA, and a final step that fails the job when the scan reported findings at or above the threshold. Inputs reach shell scripts only as environment variables, following GitHub's guidance on script injection; a test enforces that no `${{ }}` expression appears inside any `run:` block.
+
+### 6.9 Outputs (`reporters/`)
+
+CycloneDX components per distinct algorithm, certificate and key, with `evidence.occurrences` and cross references; SARIF with one rule per category, fingerprints and `security-severity`; JSON and text ([ADR-0003](adr/0003-cbom-and-sarif.md)).
+
+## 7. Quality gates
+
+| Gate | Tool |
+|---|---|
+| tests on Linux, Windows, macOS, Python 3.12 and 3.13 | pytest, Hypothesis |
+| coverage at least 90% | pytest-cov |
+| types | mypy strict |
+| lint | Ruff (pycodestyle, pyflakes, bugbear, bandit rules, pathlib, pytest style) |
+| schemas | CycloneDX 1.6 via `cyclonedx-python-lib`, SARIF 2.1.0 via the OASIS schema pinned by SHA-256 |
+| security | Bandit, CodeQL, `pip-audit` on the lock file, zizmor and actionlint on workflows and the action, OpenSSF Scorecard |
+| dogfooding | `qready` scans its own repository and uploads SARIF |
+
+## 8. Milestones
+
+| Milestone | Content | Status |
+|---|---|---|
+| M0 | repository, CI, lint, types, audits | done |
+| M1 | catalogue, risk model, certificate and key scanner, CBOM | done |
+| M2 | tree-sitter scanner, TOML rules, SARIF | done |
+| M3 | OCI image scanner, baselines, store, GitHub Action, dashboard | done |
+| M4 | TLS probe (ClientHello offering X25519MLKEM768), SSH KEXINIT probe | proposed |
+| M5 | REST API for organisation-wide inventories, signed releases with provenance | proposed |
+
+## 9. Open points
+
+- C++ and TypeScript need their own grammars; `.cpp` and `.ts` files are skipped today.
+- Language package archives inside images (wheels, jars) are not opened yet.
+- The dashboard reads at most the 60 latest scans for the trend chart; long histories need aggregation.
+- Release signing and provenance (M5) will let the action verify what it installs.

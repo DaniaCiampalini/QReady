@@ -40,4 +40,5 @@ One `core` package owns the catalogue, the risk model and the finding model. Sca
 ## Action Items
 
 1. [x] Scanner protocol and orchestrator with per-file error isolation.
+3. [x] Image scanning reuses the same scanners through the `scan_image` use case.
 2. [ ] Import rule in CI that forbids `core` from importing outer layers.

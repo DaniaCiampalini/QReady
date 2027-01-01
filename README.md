@@ -1,20 +1,43 @@
 # QuantumReady
 
-Find the cryptography that quantum computers will break, in your code and your certificates, and get a migration plan in a format your other tools already read.
+[![ci](https://github.com/DaniaCiampalini/QReady/actions/workflows/ci.yml/badge.svg)](https://github.com/DaniaCiampalini/QReady/actions/workflows/ci.yml)
+[![security](https://github.com/DaniaCiampalini/QReady/actions/workflows/security.yml/badge.svg)](https://github.com/DaniaCiampalini/QReady/actions/workflows/security.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DaniaCiampalini/QReady/badge)](https://scorecard.dev/viewer/?uri=github.com/DaniaCiampalini/QReady)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-`qready` scans a repository, records every cryptographic asset in a CycloneDX 1.6 CBOM, flags what is broken today and what Shor's algorithm will break, and ranks the work with Mosca's inequality. Results go to the terminal, to GitHub code scanning as SARIF or to any tool that reads CycloneDX.
+**Find the cryptography that quantum computers will break, in your code, your certificates and your container images, and get a migration plan in formats your tools already read.**
 
-> Status: **v0.1, M2 complete.** Code scanning in five languages, certificate and key scanning, CBOM and SARIF output. Container images, the GitHub Action and the dashboard are next ([roadmap](#roadmap)).
+`qready` builds a cryptographic inventory as a CycloneDX 1.6 CBOM, flags what is broken today and what Shor's algorithm will break, ranks the work with Mosca's inequality and reports it to the terminal, to GitHub code scanning (SARIF) and to a local dashboard that tracks migration over time.
+
+## Contents
+
+- [Why](#why)
+- [Quick start](#quick-start)
+- [What it scans](#what-it-scans)
+- [How risk is rated](#how-risk-is-rated)
+- [Outputs](#outputs)
+- [In CI: the GitHub Action](#in-ci-the-github-action)
+- [Dashboard](#dashboard)
+- [Security of the tool itself](#security-of-the-tool-itself)
+- [Status and roadmap](#status-and-roadmap)
+- [Documentation](#documentation)
 
 ## Why
 
-The EU coordinated roadmap for post-quantum cryptography (June 2025) starts with one task for every organisation: build an inventory of where cryptography is used. Encrypted traffic recorded today can be decrypted once a large enough quantum computer exists, so systems whose data must stay secret for years are already late. Most teams cannot answer "where do we use RSA?" without a week of grep. This tool answers it in seconds and keeps answering it on every pull request.
+The EU coordinated roadmap for the transition to post-quantum cryptography (June 2025) asks every organisation to start with an inventory of where cryptography is used. Traffic encrypted today can be recorded and decrypted once a cryptographically relevant quantum computer (CRQC) exists, so systems whose data must stay confidential for years are already late.
 
-## Example
+Most teams cannot answer "where do we use RSA?" without days of manual search. `qready` answers it in seconds, keeps answering it on every pull request and records the answer in a standard format.
+
+## Quick start
 
 ```console
-$ qready scan tests/fixtures
-qready 0.1.0: 7 files scanned in fixtures
+$ git clone https://github.com/DaniaCiampalini/QReady && cd QReady
+$ uv sync --extra dashboard
+$ uv run qready scan path/to/repo
+```
+
+```text
+qready 0.2.0: 7 files scanned in fixtures
   critical 13  high 13  medium 2  low 1  info 6
 [CRITICAL] QR001 certs/legacy-sha1.crt:1
            certificate CN=legacy-sha1.example.test: RSA with SHA-1 is insecure today;
@@ -24,49 +47,56 @@ qready 0.1.0: 7 files scanned in fixtures
 ...
 ```
 
+More commands:
+
 ```console
-$ qready scan . --format cbom --output cbom.json        # CycloneDX 1.6 inventory
-$ qready scan . --format sarif --output qready.sarif    # for GitHub code scanning
-$ qready explain "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
+$ qready scan . --format cbom -o cbom.json                  # CycloneDX 1.6 inventory
+$ qready scan . --format sarif -o qready.sarif              # for GitHub code scanning
+$ qready scan app-image.tar                                  # OCI image (podman save --format oci-archive)
+$ qready scan . --baseline last.json                         # fail only on new findings
+$ qready scan . --store .qready/scans && qready dashboard    # history and trends
+$ qready explain "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"     # how a name is interpreted
 ```
 
-The exit code is 1 when a finding reaches the `fail_on` threshold (default `high`), so the scan can gate a merge.
+The exit code is `0` when nothing reaches the `fail_on` threshold (default `high`), `1` when something does and `2` for invalid input. Full reference: [docs/user-guide.md](docs/user-guide.md).
 
-## What it detects
+## What it scans
 
-Code, parsed with tree-sitter (not text search), with import aliases resolved:
+| Source | What is read | Notes |
+|---|---|---|
+| Source code | Python, Java, Go, C, JavaScript | parsed with tree-sitter, import aliases resolved, key sizes, curves and modes read from literal arguments |
+| Certificates and keys | X.509 (PEM, DER), public and private keys, OpenSSH keys, `authorized_keys`, `known_hosts` | rated on key and signature; ML-DSA and ML-KEM keys recognised as quantum-resistant |
+| Container images | OCI image layout, as a directory or an uncompressed tar | every layer digest verified, layers read in memory, files deleted in later layers still reported |
 
-| Language | Libraries covered |
+Libraries covered by the 64 built-in rules:
+
+| Language | Libraries |
 |---|---|
 | Python | `hashlib`, `hmac`, `cryptography`, PyCryptodome |
 | Java | JCA: `Cipher`, `Signature`, `KeyPairGenerator`, `KeyAgreement`, `KEM`, `MessageDigest`, `Mac`, key specs |
-| Go | `crypto/*` including `crypto/ecdh` and `crypto/mlkem` |
+| Go | `crypto/*`, including `crypto/ecdh` and `crypto/mlkem` |
 | C | OpenSSL 1.1 and 3.x, including `EVP_PKEY_Q_keygen` and ML-KEM by name |
 | JavaScript | Node `crypto`, WebCrypto `subtle` |
 
-Key sizes, curves and modes are read from the arguments when they are literals: `rsa.generate_private_key(key_size=1024)` is reported as RSA-1024 and rated critical, `AES.new(k, AES.MODE_ECB)` as AES-ECB. Calls marked `usedforsecurity=False` are downgraded rather than ignored.
-
-Certificates and keys: X.509 in PEM and DER, public and private keys, OpenSSH keys, `authorized_keys` and `known_hosts`. Certificates are rated on both the key and the signature, and a certificate still valid after the assumed quantum date is raised to high. ML-DSA and ML-KEM keys are recognised as quantum-resistant, so the inventory also shows migration progress.
-
-Private keys found in the tree are reported as exposed. The report stores the SHA-256 of the public key and nothing else.
+Rules are TOML and validated on load, so a team can cover its own wrappers with `--rules` ([docs/rules.md](docs/rules.md)). Private keys found anywhere are reported as exposed; reports store only the SHA-256 of the public key.
 
 ## How risk is rated
 
 | Status | Examples | Severity |
 |---|---|---|
-| broken today | MD5, SHA-1, DES, 3DES, RC4, ECB, RSA under 2048 | critical |
-| Shor, key establishment | RSA encryption, ECDH, X25519, DH | high if shelf life + migration > years to a quantum computer, else medium |
-| Shor, signatures | RSA, ECDSA, Ed25519 | high if migration is too slow or a certificate outlives the date, else medium |
-| Grover | AES-128, unknown AES size | low |
-| quantum-resistant | AES-256, SHA-2/3, ML-KEM, ML-DSA, SLH-DSA, X25519MLKEM768 | info |
+| broken today | MD5, SHA-1, DES, 3DES, RC4, ECB, RSA below 2048 bits, SHA-1 signatures | critical |
+| Shor, key establishment | RSA encryption, ECDH, X25519, DH | high if shelf life + migration time > years to a CRQC, else medium |
+| Shor, signatures | RSA, ECDSA, Ed25519 | high if migration is too slow or a certificate outlives the CRQC date, else medium |
+| Grover | AES-128, AES of unknown size | low |
+| quantum-resistant | AES-256, SHA-2, SHA-3, ML-KEM, ML-DSA, SLH-DSA, X25519MLKEM768 | info (inventory) |
 
-The three numbers come from `qready.toml` and can differ per path:
+The three numbers come from a `qready.toml` policy and can differ per path:
 
 ```toml
 [policy]
 shelf_life_years = 10     # how long data must stay confidential
 migration_years = 5       # how long your migration takes
-crqc_years = 10           # your own assumption, not a prediction made by this tool
+crqc_years = 10           # your assumption, not a prediction made by this tool
 fail_on = "high"
 
 [[policy.override]]
@@ -74,59 +104,90 @@ paths = ["services/payments/**"]
 shelf_life_years = 25
 ```
 
-Category reference: [docs/rules.md](docs/rules.md).
+Each finding names the replacement: ML-KEM-768 (FIPS 203) for key establishment, ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205) for signatures, AES-256-GCM for weak ciphers, SHA-256 or SHA3-256 for weak hashes.
 
-## Install
+## Outputs
+
+| Format | For | Validated against |
+|---|---|---|
+| `cbom` | asset inventories, Dependency-Track, auditors | official CycloneDX 1.6 schema |
+| `sarif` | GitHub code scanning and other SAST consumers, with `baselineState` when a baseline is used | OASIS SARIF 2.1.0 schema |
+| `json` | scripts, baselines, the dashboard | Pydantic models |
+| `text` | people | |
+
+Extra copies can be written in the same run with `--sarif-output` and `--json-output`.
+
+## In CI: the GitHub Action
+
+```yaml
+permissions:
+  contents: read
+
+jobs:
+  qready:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload SARIF to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.2.0
+        with:
+          path: .
+          fail-on: high
+          baseline: qready-baseline.json   # optional: block only new findings
+```
+
+The action installs `qready` from its own locked dependencies, passes inputs to the shell only through environment variables, uploads SARIF and fails the job on findings at or above `fail-on`. Inputs and outputs: [docs/user-guide.md#github-action](docs/user-guide.md#github-action). A full workflow is in [examples/qready-workflow.yml](examples/qready-workflow.yml).
+
+## Dashboard
 
 ```console
-$ git clone https://github.com/DaniaCiampalini/qready && cd qready
-$ uv sync --extra dev
-$ uv run qready scan path/to/repo
+$ qready scan . --store .qready/scans
+$ qready dashboard            # http://127.0.0.1:8765/
 ```
 
-## Extending it
+The dashboard shows the latest inventory by severity and status, the share of quantum-resistant algorithms over time and every finding with its reason, evidence and replacement, filterable by severity, category and path. It is read-only, binds to loopback only, rejects foreign `Host` headers, serves no JavaScript and sends a strict Content Security Policy ([ADR-0004](docs/adr/0004-dashboard.md)).
 
-Detection rules are TOML, validated on load. A team can cover an internal wrapper without touching the code:
+## Security of the tool itself
 
-```toml
-[[rule]]
-id = "py-internal-sign"
-language = "python"
-callees = ["corp.crypto.legacy_*"]
-algorithm = "RSA"
-key_size_arg = { keywords = ["bits"] }
-```
+A scanner runs on untrusted input with access to source code and CI tokens, so it is built like security software:
 
-```console
-$ qready scan . --rules our-rules.toml
-```
+- Input handling: symlinks are never followed, files are reopened with `O_NOFOLLOW`, sizes and counts are capped, syntax trees are walked iteratively, PEM is parsed in linear time and a crash in one file does not stop the scan.
+- Images: blobs are hashed while read; a layer that cannot be fully read and verified (digest mismatch, broken compression, missing blob, a size cap reached) contributes nothing and makes the run exit with code 2, so a tampered or padded image cannot pass a gate; every index and manifest is read once and checked against its declared size; layer members with absolute paths, `..`, links or device types are skipped; unpacked size, layer count and descriptor count are capped; nothing is written to disk.
+- Secrets: key material never enters a report.
+- Supply chain: dependencies locked with hashes and audited, every action pinned to a commit, Dependabot with a 7-day cooldown, CodeQL, Bandit, zizmor and actionlint in CI, OpenSSF Scorecard, and `qready` scans its own repository.
+- Tests: 191 tests, 92% branch coverage, mypy strict; fixtures for every language with exact expected findings; tests for hostile archives, index fan-out, digest tampering, XSS through scanned content and DNS rebinding.
+- Review: M3 went through two rounds of independent code review. They reported an index fan-out denial of service, ways to make a damaged image pass the gate and further defects in the dashboard, the store and the action; each was fixed with a regression test.
 
-## Quality and security of the tool itself
+The [threat model](docs/threat-model.md) lists every threat and its status.
 
-- 114 tests, 94% branch coverage, mypy strict, Ruff, Bandit.
-- The CBOM is validated against the official CycloneDX 1.6 schema and the SARIF against the OASIS 2.1.0 schema in the test suite.
-- Each language has fixtures with exact expected findings, line by line.
-- The scanner never follows symlinks, reopens files with `O_NOFOLLOW`, caps file size, file count and finding count, walks syntax trees iteratively, parses PEM in linear time (a review found and fixed a regex that a 5 MB file could stall for two minutes) and isolates a crash in one file from the rest of the scan. See the [threat model](docs/threat-model.md).
-- Dependencies are locked with hashes and audited; every GitHub Action is pinned by commit; CodeQL and OpenSSF Scorecard run on the repository; the tool scans its own code in CI.
-- On the 5,438 files of its own installed dependencies it finishes in about 12 seconds with no parser errors.
-
-Design decisions are recorded in [`docs/adr`](docs/adr), the full design in [`docs/design.md`](docs/design.md).
-
-## Roadmap
+## Status and roadmap
 
 | | Milestone |
 |---|---|
 | ✅ M0 | repository, CI, audits |
 | ✅ M1 | catalogue, risk model, certificate and key scanner, CycloneDX CBOM |
-| ✅ M2 | tree-sitter scanner for Python, Java, Go, C, JavaScript; SARIF |
-| M3 | container image scanner (OCI layers, safe extraction), GitHub Action with baseline, local dashboard with migration trends |
+| ✅ M2 | tree-sitter scanner for five languages, TOML rules, SARIF |
+| ✅ M3 | OCI image scanner, baselines, GitHub Action, local dashboard |
 | M4 | network probes: TLS ClientHello offering X25519MLKEM768, SSH KEXINIT |
-| M5 | REST API for organisation-wide inventories |
+| M5 | REST API for organisation-wide inventories, signed releases |
 
-## Limitations
+Known limits: static detection sees what its rules describe; algorithm names built at runtime and key sizes set far from the algorithm are missed or reported without a size; zstd-compressed layers need Python 3.14. A clean report means no rule matched.
 
-Static detection only sees what rules describe. Algorithm names built at runtime, wrappers without a rule and key sizes set far from the algorithm name are missed or reported without a size. A clean report means no rule matched. The Mosca parameters are assumptions you choose; change them and severities change.
+## Documentation
+
+| Document | Content |
+|---|---|
+| [User guide](docs/user-guide.md) | installation, every command and option, configuration, images, baselines, action, dashboard |
+| [Rules and categories](docs/rules.md) | finding categories QR001 to QR100 and how to write rules |
+| [Design](docs/design.md) | architecture, data model, algorithms, milestones |
+| [Threat model](docs/threat-model.md) | assets, trust boundaries, STRIDE table, residual risks |
+| [Decision records](docs/adr/README.md) | why each major choice was made |
+| [Contributing](CONTRIBUTING.md) and [Security policy](SECURITY.md) | how to help and how to report a vulnerability |
 
 ## License
 
-Apache 2.0.
+Apache 2.0. See [LICENSE](LICENSE).
