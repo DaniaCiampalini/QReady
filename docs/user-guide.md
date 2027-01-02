@@ -16,7 +16,24 @@ This guide covers everything needed to run QuantumReady (`qready`): installation
 
 ## Installation
 
-Requirements: Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
+Requirements: Python 3.12 or newer on Linux, macOS or Windows, or a container runtime.
+
+```console
+$ pipx install qready                  # or: uv tool install qready
+$ pipx install "qready[dashboard]"     # with the dashboard
+$ qready version
+```
+
+With a container, mount the directory to scan read-only at `/src`:
+
+```console
+$ docker run --rm -v "$PWD:/src:ro" ghcr.io/daniaciampalini/qready:0.4.0 scan /src
+$ docker run --rm ghcr.io/daniaciampalini/qready:0.4.0 probe example.com
+```
+
+To verify a release before installing it, to install offline or to review what `qready` reads, writes and sends, see [Adopting qready](adopting.md).
+
+From source, with [uv](https://docs.astral.sh/uv/):
 
 ```console
 $ git clone https://github.com/DaniaCiampalini/QReady && cd QReady
@@ -187,7 +204,7 @@ With a baseline, the text report marks new findings with `NEW`, the JSON report 
 The repository root contains a composite action. Pin it to a release commit:
 
 ```yaml
-- uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.3.0
+- uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.4.0
   with:
     path: .
 ```

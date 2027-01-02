@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --extra dev
-      - run: uv run ruff check src tests
+      - run: uv run ruff check src tests tools
       - run: uv run mypy
       - name: fetch pinned SARIF schema
         if: runner.os == 'Linux'
@@ -42,6 +42,27 @@ jobs:
           echo "$SARIF_SCHEMA_SHA256  $RUNNER_TEMP/sarif-schema.json" | sha256sum -c -
           echo "QREADY_SARIF_SCHEMA=$RUNNER_TEMP/sarif-schema.json" >> "$GITHUB_ENV"
       - run: uv run pytest --cov --cov-report=xml
+
+  image:
+    name: build the container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - name: build the wheel and the locked requirements
+        run: |
+          uv build --wheel --build-constraint build-constraints.txt --require-hashes --out-dir dist
+          uv export --locked --no-dev --no-emit-project --no-header --format requirements-txt -o requirements.txt
+      - run: docker build --pull --tag qready:ci .
+      - name: smoke test
+        run: |
+          docker run --rm qready:ci version
+          docker run --rm --read-only --network none -v "$PWD/tests/fixtures:/src:ro" qready:ci scan /src --fail-on none
+          test "$(docker run --rm --entrypoint id qready:ci -u)" = 10001
 
   self-scan:
     name: scan this repository with qready

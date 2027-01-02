@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Status | M0 to M4 implemented; M5 proposed |
+| Status | M0 to M4 and release 0.4 implemented; 0.5 proposed |
 | Owner | Dania Ciampalini |
-| Last update | 2027-01-01 |
-| Version | 0.3.0 |
+| Last update | 2027-01-02 |
+| Version | 0.4.0 |
 
 ## 1. Intent
 
@@ -218,12 +218,13 @@ SARIF results for probes carry the endpoint URL as `artifactLocation.uri`. That 
 | M2 | tree-sitter scanner, TOML rules, SARIF | done |
 | M3 | OCI image scanner, baselines, store, GitHub Action, dashboard | done |
 | M4 | TLS probe (ClientHello offering X25519MLKEM768), SSH KEXINIT probe | done |
-| M5 | REST API for organisation-wide inventories, signed releases with provenance | proposed |
+| 0.4 | releases on PyPI and GHCR from one build, trusted publishing, provenance attestations, container image, adoption guide ([ADR-0010](adr/0010-releases-and-distribution.md)) | done |
+| 0.5 | configuration scanners (nginx, Apache, HAProxy, `sshd_config`, `openssl.cnf`, keystores, Kubernetes secrets), migration report, multi-repository inventory | proposed |
 
 ## 9. Open points
 
 - C++ and TypeScript need their own grammars; `.cpp` and `.ts` files are skipped today.
 - Language package archives inside images (wheels, jars) are not opened yet.
 - The dashboard reads at most the 60 latest scans for the trend chart; long histories need aggregation.
-- Release signing and provenance (M5) will let the action verify what it installs.
+- The action installs from its own lock file at the pinned commit; it does not yet verify a release attestation before running.
 - Probes do not handle STARTTLS, ALPN-specific endpoints or TLS client certificates, and SSH host key sizes stay unknown because the key exchange is never run.

@@ -2,7 +2,21 @@
 
 All notable changes are listed here. Versions follow semantic versioning.
 
-## 0.3.0 (unreleased)
+## 0.4.0 (2027-01-02)
+
+### Added
+- Releases: a `vX.Y.Z` tag builds the sdist and wheel once, publishes them to PyPI with trusted publishing and PEP 740 attestations, pushes `ghcr.io/daniaciampalini/qready` with a SLSA provenance attestation and creates the GitHub release with attested files (ADR-0010).
+- Container image: installs the released wheel and hash-checked, locked dependencies, runs as uid 10001 and is built and smoke-tested in CI on every push.
+- `tools/release.py` stops a release when the tag does not match the project version or the changelog has no entry for it, and marks PEP 440 pre-releases. The workflow also refuses tags on commits that are not on `main`, builds with a pinned uv and a hash-locked build backend, and pushes the image only after the PyPI upload.
+- Each GitHub release carries `requirements.txt` with the locked, hashed runtime dependencies, for reproducible and offline installs.
+- `docs/adopting.md`: installing, verifying releases, what runs where, data handling, CI permissions, offline installs and support policy.
+- Supported versions and release scope in `SECURITY.md`; the release checklist in `CONTRIBUTING.md`.
+- Dependabot keeps the pinned base image digest current.
+
+### Changed
+- PyPI metadata: classifiers, project links and absolute links in the README so it renders on PyPI.
+
+## 0.3.0 (2027-01-01)
 
 ### Added
 - `qready probe`: checks TLS and SSH servers named on the command line. For TLS it sends a ClientHello with a real X25519MLKEM768 key share (RFC 10024) and one with classical fallbacks, reads only the first server message and rates the chosen group, the TLS version and the certificate. For SSH it reads the identification line and `SSH_MSG_KEXINIT` and rates the key exchange and host key algorithms.

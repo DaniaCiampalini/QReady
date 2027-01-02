@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "qready"
-version = "0.3.0"
+version = "0.4.0"
 description = "Post-quantum readiness scanner: finds quantum-vulnerable cryptography and emits a CycloneDX CBOM"
 readme = "README.md"
 license = "Apache-2.0"
@@ -12,10 +12,18 @@ requires-python = ">=3.12"
 authors = [{ name = "Dania Ciampalini" }]
 keywords = ["post-quantum", "cbom", "cyclonedx", "cryptography", "sarif"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
   "Intended Audience :: Information Technology",
+  "Intended Audience :: System Administrators",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
   "Topic :: Security :: Cryptography",
+  "Typing :: Typed",
 ]
 dependencies = [
   "cryptography>=44",
@@ -40,6 +48,7 @@ dev = [
   "mypy>=1.10",
   "bandit>=1.7",
   "pre-commit>=3.7",
+  "pyyaml>=6",
   "httpx2>=2.18",
   "fastapi>=0.115",
   "uvicorn>=0.30",
@@ -55,7 +64,10 @@ dashboard = [
 qready = "qready.cli:app"
 
 [project.urls]
-Repository = "https://github.com/DaniaCiampalini/qready"
+Homepage = "https://github.com/DaniaCiampalini/QReady"
+Documentation = "https://github.com/DaniaCiampalini/QReady/tree/main/docs"
+Changelog = "https://github.com/DaniaCiampalini/QReady/blob/main/CHANGELOG.md"
+Issues = "https://github.com/DaniaCiampalini/QReady/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/qready"]
@@ -63,7 +75,7 @@ packages = ["src/qready"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src", "tests", "tools"]
 extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
@@ -77,7 +89,7 @@ ignore = ["E265", "E262"]
 python_version = "3.12"
 strict = true
 mypy_path = "src"
-packages = ["qready"]
+packages = ["qready", "tools"]
 
 [[tool.mypy.overrides]]
 module = ["tree_sitter_python", "tree_sitter_java", "tree_sitter_go", "tree_sitter_c", "tree_sitter_javascript"]

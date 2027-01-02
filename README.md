@@ -3,7 +3,8 @@
 [![ci](https://github.com/DaniaCiampalini/QReady/actions/workflows/ci.yml/badge.svg)](https://github.com/DaniaCiampalini/QReady/actions/workflows/ci.yml)
 [![security](https://github.com/DaniaCiampalini/QReady/actions/workflows/security.yml/badge.svg)](https://github.com/DaniaCiampalini/QReady/actions/workflows/security.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DaniaCiampalini/QReady/badge)](https://scorecard.dev/viewer/?uri=github.com/DaniaCiampalini/QReady)
-[![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/qready)](https://pypi.org/project/qready/)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DaniaCiampalini/QReady/blob/main/LICENSE)
 
 **Find the cryptography that quantum computers will break, in your code, your certificates, your container images and your TLS and SSH servers, and get a migration plan in formats your tools already read.**
 
@@ -12,6 +13,7 @@
 ## Contents
 
 - [Why](#why)
+- [Install](#install)
 - [Quick start](#quick-start)
 - [What it scans](#what-it-scans)
 - [How risk is rated](#how-risk-is-rated)
@@ -28,16 +30,24 @@ The EU coordinated roadmap for the transition to post-quantum cryptography (June
 
 Most teams cannot answer "where do we use RSA?" without days of manual search. `qready` answers it in seconds, keeps answering it on every pull request and records the answer in a standard format.
 
+## Install
+
+```console
+$ pipx install qready                       # or: uv tool install qready
+$ pipx install "qready[dashboard]"          # with the local dashboard
+$ docker run --rm -v "$PWD:/src:ro" ghcr.io/daniaciampalini/qready scan /src
+```
+
+Python 3.12 or later on Linux, macOS or Windows. Every release on PyPI and GHCR is built by GitHub Actions from a tagged commit and carries a signed provenance attestation; [docs/adopting.md](https://github.com/DaniaCiampalini/QReady/blob/main/docs/adopting.md) shows how to verify one, how to install offline and what the tool sends over the network (nothing, unless you run `qready probe`).
+
 ## Quick start
 
 ```console
-$ git clone https://github.com/DaniaCiampalini/QReady && cd QReady
-$ uv sync --extra dashboard
-$ uv run qready scan path/to/repo
+$ qready scan path/to/repo
 ```
 
 ```text
-qready 0.3.0: 7 files scanned in fixtures
+qready 0.4.0: 7 files scanned in fixtures
   critical 13  high 13  medium 2  low 1  info 6
 [CRITICAL] QR001 certs/legacy-sha1.crt:1
            certificate CN=legacy-sha1.example.test: RSA with SHA-1 is insecure today;
@@ -59,7 +69,7 @@ $ qready scan . --store .qready/scans && qready dashboard    # history and trend
 $ qready explain "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"     # how a name is interpreted
 ```
 
-The exit code is `0` when nothing reaches the `fail_on` threshold (default `high`), `1` when something does and `2` for invalid input. Full reference: [docs/user-guide.md](docs/user-guide.md).
+The exit code is `0` when nothing reaches the `fail_on` threshold (default `high`), `1` when something does and `2` for invalid input. Full reference: [docs/user-guide.md](https://github.com/DaniaCiampalini/QReady/blob/main/docs/user-guide.md).
 
 ## What it scans
 
@@ -81,7 +91,7 @@ Libraries covered by the 64 built-in rules:
 | C | OpenSSL 1.1 and 3.x, including `EVP_PKEY_Q_keygen` and ML-KEM by name |
 | JavaScript | Node `crypto`, WebCrypto `subtle` |
 
-Rules are TOML and validated on load, so a team can cover its own wrappers with `--rules` ([docs/rules.md](docs/rules.md)). Private keys found anywhere are reported as exposed; reports store only the SHA-256 of the public key.
+Rules are TOML and validated on load, so a team can cover its own wrappers with `--rules` ([docs/rules.md](https://github.com/DaniaCiampalini/QReady/blob/main/docs/rules.md)). Private keys found anywhere are reported as exposed; reports store only the SHA-256 of the public key.
 
 ## How risk is rated
 
@@ -136,14 +146,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.3.0
+      - uses: DaniaCiampalini/QReady@<release-commit-sha> # v0.4.0
         with:
           path: .
           fail-on: high
           baseline: qready-baseline.json   # optional: block only new findings
 ```
 
-The action installs `qready` from its own locked dependencies, passes inputs to the shell only through environment variables, uploads SARIF and fails the job on findings at or above `fail-on`. Inputs and outputs: [docs/user-guide.md#github-action](docs/user-guide.md#github-action). A full workflow is in [examples/qready-workflow.yml](examples/qready-workflow.yml).
+The action installs `qready` from its own locked dependencies, passes inputs to the shell only through environment variables, uploads SARIF and fails the job on findings at or above `fail-on`. Inputs and outputs: [docs/user-guide.md#github-action](https://github.com/DaniaCiampalini/QReady/blob/main/docs/user-guide.md#github-action). A full workflow is in [examples/qready-workflow.yml](https://github.com/DaniaCiampalini/QReady/blob/main/examples/qready-workflow.yml).
 
 ## Dashboard
 
@@ -152,7 +162,7 @@ $ qready scan . --store .qready/scans
 $ qready dashboard            # http://127.0.0.1:8765/
 ```
 
-The dashboard shows the latest inventory by severity and status, the share of quantum-resistant algorithms over time and every finding with its reason, evidence and replacement, filterable by severity, category and path. It is read-only, binds to loopback only, rejects foreign `Host` headers, serves no JavaScript and sends a strict Content Security Policy ([ADR-0004](docs/adr/0004-dashboard.md)).
+The dashboard shows the latest inventory by severity and status, the share of quantum-resistant algorithms over time and every finding with its reason, evidence and replacement, filterable by severity, category and path. It is read-only, binds to loopback only, rejects foreign `Host` headers, serves no JavaScript and sends a strict Content Security Policy ([ADR-0004](https://github.com/DaniaCiampalini/QReady/blob/main/docs/adr/0004-dashboard.md)).
 
 ## Security of the tool itself
 
@@ -162,11 +172,11 @@ A scanner runs on untrusted input with access to source code and CI tokens, so i
 - Images: blobs are hashed while read; a layer that cannot be fully read and verified (digest mismatch, broken compression, missing blob, a size cap reached) contributes nothing and makes the run exit with code 2, so a tampered or padded image cannot pass a gate; every index and manifest is read once and checked against its declared size; layer members with absolute paths, `..`, links or device types are skipped; unpacked size, layer count and descriptor count are capped; nothing is written to disk.
 - Network: probes contact only endpoints named on the command line (no ranges or patterns, at most 64), every read is bounded and under a deadline, the ML-KEM and X25519 keys in each hello are thrown away and no handshake is completed; an endpoint that cannot be checked makes the run exit with code 2.
 - Secrets: key material never enters a report.
-- Supply chain: dependencies locked with hashes and audited, every action pinned to a commit, Dependabot with a 7-day cooldown, CodeQL, Bandit, zizmor and actionlint in CI, OpenSSF Scorecard, and `qready` scans its own repository.
-- Tests: 299 tests, 94% branch coverage, mypy strict; fixtures for every language with exact expected findings; tests for hostile archives, index fan-out, digest tampering, XSS through scanned content, DNS rebinding and malformed TLS and SSH replies; the probes are also tested against real OpenSSL servers, including OpenSSL 3.5 accepting the X25519MLKEM768 share.
+- Supply chain: dependencies locked with hashes and audited, every action pinned to a commit, Dependabot with a 7-day cooldown, CodeQL, Bandit, zizmor and actionlint in CI, OpenSSF Scorecard, and `qready` scans its own repository. Releases are published with PyPI trusted publishing (no stored token) and GitHub artifact attestations; the container image runs as an unprivileged user and installs only hash-checked dependencies ([ADR-0010](https://github.com/DaniaCiampalini/QReady/blob/main/docs/adr/0010-releases-and-distribution.md)).
+- Tests: 326 tests, 94% branch coverage, mypy strict; fixtures for every language with exact expected findings; tests for hostile archives, index fan-out, digest tampering, XSS through scanned content, DNS rebinding and malformed TLS and SSH replies; the probes are also tested against real OpenSSL servers, including OpenSSL 3.5 accepting the X25519MLKEM768 share.
 - Review: M3 and M4 went through independent code review. For M3 it found an index fan-out denial of service, ways to make a damaged image pass the gate and defects in the dashboard, the store and the action. For M4 it found two ways for an unreadable endpoint to pass with exit code 0 and a timeout that grew with the number of DNS addresses. Each was fixed with a regression test.
 
-The [threat model](docs/threat-model.md) lists every threat and its status.
+The [threat model](https://github.com/DaniaCiampalini/QReady/blob/main/docs/threat-model.md) lists every threat and its status.
 
 ## Status and roadmap
 
@@ -177,7 +187,8 @@ The [threat model](docs/threat-model.md) lists every threat and its status.
 | ✅ M2 | tree-sitter scanner for five languages, TOML rules, SARIF |
 | ✅ M3 | OCI image scanner, baselines, GitHub Action, local dashboard |
 | ✅ M4 | network probes: TLS ClientHello offering X25519MLKEM768, SSH KEXINIT |
-| M5 | REST API for organisation-wide inventories, signed releases |
+| ✅ 0.4 | releases on PyPI and GHCR with provenance, adoption guide |
+| 0.5 | server and infrastructure configuration (nginx, Apache, HAProxy, `sshd_config`, `openssl.cnf`, keystores, Kubernetes secrets), migration report, multi-repository inventory |
 
 Known limits: static detection sees what its rules describe; algorithm names built at runtime and key sizes set far from the algorithm are missed or reported without a size; zstd-compressed layers need Python 3.14; probes do not speak STARTTLS and cannot see SSH host key sizes. A clean report means no rule matched.
 
@@ -185,13 +196,14 @@ Known limits: static detection sees what its rules describe; algorithm names bui
 
 | Document | Content |
 |---|---|
-| [User guide](docs/user-guide.md) | installation, every command and option, configuration, images, probes, baselines, action, dashboard |
-| [Rules and categories](docs/rules.md) | finding categories QR001 to QR100 and how to write rules |
-| [Design](docs/design.md) | architecture, data model, algorithms, milestones |
-| [Threat model](docs/threat-model.md) | assets, trust boundaries, STRIDE table, residual risks |
-| [Decision records](docs/adr/README.md) | why each major choice was made |
-| [Contributing](CONTRIBUTING.md) and [Security policy](SECURITY.md) | how to help and how to report a vulnerability |
+| [Adopting qready](https://github.com/DaniaCiampalini/QReady/blob/main/docs/adopting.md) | installing, verifying releases, data handling, permissions, support policy |
+| [User guide](https://github.com/DaniaCiampalini/QReady/blob/main/docs/user-guide.md) | installation, every command and option, configuration, images, probes, baselines, action, dashboard |
+| [Rules and categories](https://github.com/DaniaCiampalini/QReady/blob/main/docs/rules.md) | finding categories QR001 to QR100 and how to write rules |
+| [Design](https://github.com/DaniaCiampalini/QReady/blob/main/docs/design.md) | architecture, data model, algorithms, milestones |
+| [Threat model](https://github.com/DaniaCiampalini/QReady/blob/main/docs/threat-model.md) | assets, trust boundaries, STRIDE table, residual risks |
+| [Decision records](https://github.com/DaniaCiampalini/QReady/blob/main/docs/adr/README.md) | why each major choice was made |
+| [Contributing](https://github.com/DaniaCiampalini/QReady/blob/main/CONTRIBUTING.md) and [Security policy](https://github.com/DaniaCiampalini/QReady/blob/main/SECURITY.md) | how to help and how to report a vulnerability |
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE).
+Apache 2.0. See [LICENSE](https://github.com/DaniaCiampalini/QReady/blob/main/LICENSE).

@@ -13,5 +13,6 @@ Each record states the context, the options considered, the decision and its con
 | [0007](0007-oci-image-scanning.md) | Scan OCI image layouts in memory with digest verification | Accepted |
 | [0008](0008-github-action.md) | Composite GitHub Action that installs from the lock file | Accepted |
 | [0009](0009-network-probes.md) | Network probes that read the first server message only | Accepted |
+| [0010](0010-releases-and-distribution.md) | Releases on PyPI and GHCR, built and attested by GitHub Actions | Accepted |
 
 New decisions get the next number and follow the same template.

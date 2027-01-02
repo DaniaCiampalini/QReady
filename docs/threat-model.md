@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Scope | `qready` CLI, image scanner, network probes, dashboard and GitHub Action, version 0.3.0 |
+| Scope | `qready` CLI, image scanner, network probes, dashboard and GitHub Action, version 0.4.0 |
 | Method | assets, actors, trust boundaries, STRIDE per boundary |
-| Last review | 2027-01-01 |
+| Last review | 2027-01-02 |
 
 ## Assets
 
@@ -64,7 +64,10 @@
 | Elevation of privilege: script injection through action inputs | 7 | inputs passed only as environment variables; a test forbids expressions inside `run:` blocks; zizmor in CI | done, tested |
 | Tampering: a `uv.toml` in the scanned workspace redirects the action's install | 7 | the action sets `UV_NO_CONFIG=1`, so uv ignores configuration files and installs from the action's own lock file | done |
 | Tampering: compromised dependency or action | 7 | `uv.lock` with hashes installed with `--locked`, `pip-audit`, actions pinned by SHA, Dependabot with a 7-day cooldown, Scorecard | done |
-| Spoofing: fake release of the action | 7 | signed releases with provenance | planned M5 |
+| Spoofing: fake release of the action | 7 | pin the action by commit SHA; the action installs from the lock file at that commit (the action itself carries no attestation) | done |
+| Tampering: a wheel or image that does not come from the tagged source | 7 | one build per tag in GitHub Actions, only for commits on `main`, with the build backend and uv pinned, the same files uploaded everywhere, PyPI trusted publishing with PEP 740 attestations, SLSA provenance for the wheel, sdist and image, verification steps in `docs/adopting.md` | done (0.4) |
+| Spoofing: a stolen PyPI token used to upload a release | 7 | no token exists: trusted publishing through OIDC from the `pypi` environment, which can require a manual approval | done (0.4) |
+| Elevation of privilege: a compromised dependency in the image | 7 | dependencies installed from the lock file with `--require-hashes` and binary wheels only, base image pinned by digest, process runs as uid 10001 | done (0.4) |
 | Denial of service: a server that drips bytes, never answers or claims huge lengths, or a name with many addresses | 8 | one deadline per connection covers connecting to at most four addresses and every read; records capped at 2^14 + 256 bytes, ServerHello at 8 KB, SSH lines at 255 bytes and 32 lines, SSH packets at 35000 bytes | done, tested |
 | Tampering: a malformed reply crashes the run or is read as post-quantum support | 8 | every read goes through a bounds-checked reader; duplicate extensions, unknown versions, groups that were not offered and key shares of the wrong length are refused; anything refused is reported as an error, never as a finding | done, tested |
 | Tampering: an endpoint that cannot be checked is counted as a pass | 8 | errors make the CLI exit with code 2 unless `--allow-errors` is given; a server that accepts no hello, an SSH list that is empty or unrecognised, and an unexpected exception all end as errors or findings, never as silence (two such gaps were found in the M4 review) | done, tested |
