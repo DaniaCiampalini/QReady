@@ -4,6 +4,6 @@ title: "QuantumReady: post-quantum readiness scanner with CycloneDX CBOM output"
 authors:
   - family-names: Ciampalini
     given-names: Dania
-version: 0.4.0
+version: 0.5.0
 license: Apache-2.0
 repository-code: "https://github.com/DaniaCiampalini/qready"

@@ -5,7 +5,7 @@
 | Status | M0 to M4 and release 0.4 implemented; 0.5 proposed |
 | Owner | Dania Ciampalini |
 | Last update | 2027-01-02 |
-| Version | 0.4.0 |
+| Version | 0.5.0 |
 
 ## 1. Intent
 
@@ -203,6 +203,12 @@ Small readers for nginx, Apache httpd, HAProxy, OpenSSL and OpenSSH configuratio
 
 Kubernetes `Secret` manifests are parsed with PyYAML's safe loader (at most 1000 documents); `data` values under certificate or key names, or that decode to PEM or an OpenSSH key, are base64-decoded (whitespace removed, then strict, 1 MB cap) and passed to the certificate scanner under the path `file.yaml#namespace/name/key`. Files with `{{` are skipped as unrendered templates.
 
+### 6.12 Keystores, migration plan and inventory
+
+`scanners/keystore.py` reads JKS and JCEKS in the layout of `sun.security.provider.JavaKeyStore` (magic, version 1 or 2, entries with alias, date, protected key and chain, or trusted certificate), with at most 10000 entries and 64 certificates per chain; every read is bounds-checked. Private key entries become encrypted-key findings, and a JCEKS secret key entry ends the reading with a finding that counts what was left. PKCS#12 goes through `cryptography`'s `load_pkcs12`, tried with no password and an empty one, but only for files that start like a PFX and whose iteration counts, read first with a small bounded DER walk, stay under 1,000,000. Certificates from both are rated by `certificate_finding`, which no longer counts the signature of a self-signed certificate: its hash protects nothing, because a trust anchor is trusted as it is.
+
+`app/plan.py` builds a `Plan` from stored reports: findings go into four sections by category (fix now, key exchange, signatures, review), replacements are counted, certificates expiring within a year are listed, and a previous report of the same target marks new and fixed findings. `reporters/plan.py` renders Markdown, with every table cell escaped, and a script-free HTML page with every value escaped. `--name` sets the target name used to match reports. The dashboard groups the last 60 stored scans by target, shows the newest of each in an inventory table and draws the trend per target, so scans of different repositories are no longer mixed in one line.
+
 ## 7. Quality gates
 
 | Gate | Tool |
@@ -226,7 +232,7 @@ Kubernetes `Secret` manifests are parsed with PyYAML's safe loader (at most 1000
 | M4 | TLS probe (ClientHello offering X25519MLKEM768), SSH KEXINIT probe | done |
 | 0.4 | releases on PyPI and GHCR from one build, trusted publishing, provenance attestations, container image, adoption guide ([ADR-0010](adr/0010-releases-and-distribution.md)) | done |
 | 0.5 | configuration scanners (nginx, Apache, HAProxy, `openssl.cnf`, OpenSSH) and Kubernetes secrets | done |
-| 0.5 | Java keystores, migration report, multi-repository inventory | in progress |
+| 0.5 | keystores, migration plan, multi-target inventory | done |
 
 ## 9. Open points
 

@@ -7,7 +7,9 @@ This guide covers everything needed to run QuantumReady (`qready`): installation
 - [Configuration](#configuration)
 - [Scanning container images](#scanning-container-images)
 - [Scanning server configuration](#scanning-server-configuration)
+- [Scanning keystores](#scanning-keystores)
 - [Probing TLS and SSH servers](#probing-tls-and-ssh-servers)
+- [Migration plan](#migration-plan)
 - [Baselines](#baselines)
 - [GitHub Action](#github-action)
 - [Dashboard](#dashboard)
@@ -59,7 +61,8 @@ Scans a directory, a single file or an OCI image layout (see [images](#scanning-
 | `--rules FILE` | none | extra detection rules in TOML, added to the built-in ones |
 | `--fail-on LEVEL` | `fail_on` in config, else `high` | `critical`, `high`, `medium`, `low`, `info` or `none` |
 | `--include-info` | off | include quantum-resistant assets in text and SARIF output |
-| `--only LIST` | all | comma separated scanners: `certs`, `code`, `config`, `k8s` |
+| `--only LIST` | all | comma separated scanners: `certs`, `code`, `config`, `k8s`, `keystore` |
+| `--name NAME` | the directory or image name | name of this asset in reports, the plan and the dashboard inventory, such as `org/repo` (letters, digits, single spaces and `. : @ / + - _`, up to 200, no space at either end) |
 | `--baseline FILE` | none | JSON report from an earlier scan; only findings not in it can fail the run |
 | `--store DIR` | none | also save the JSON report in `DIR` for the dashboard |
 | `--sarif-output FILE` | none | also write SARIF |
@@ -89,6 +92,23 @@ Connects to TLS and SSH servers and reports which key exchange and signature alg
 ```console
 $ qready probe example.com ssh://git.example.com
 $ qready probe tls://[2001:db8::10]:8443 --format cbom -o endpoints.cbom.json
+```
+
+### `qready report [REPORT...]`
+
+Writes a migration plan in Markdown or HTML from JSON reports of `scan` or `probe`, or from the newest scan of each target in a store (see [migration plan](#migration-plan)).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `REPORT...` | | JSON reports, one per target (give distinct `--name` values when scanning) |
+| `--store DIR` | | use the newest scan of each target in `DIR` instead, compared with the scan before it |
+| `--previous FILE` | none | earlier JSON reports to compare with, matched by target name; repeat for several |
+| `-f, --format` | `markdown` | `markdown` or `html` (a single page with no scripts) |
+| `-o, --output FILE` | stdout | where to write the plan |
+
+```console
+$ qready report --store .qready/scans -o plan.md
+$ qready report api.json web.json --previous last-month/api.json -f html -o plan.html
 ```
 
 ### `qready explain NAME`
@@ -198,6 +218,14 @@ Known limits: every `openssl.cnf` section with TLS settings is rated, whether or
 
 Use `--only config` or `--only k8s` to run just these scanners.
 
+## Scanning keystores
+
+Java keystores (`.jks`, `.jceks`, `.keystore`, `.truststore`, `.ks`, files named `cacerts` or `jssecacerts`, or any file that starts with the JKS or JCEKS magic number) keep their certificates unencrypted, so `qready` reads and rates every certificate in them without the store password. Findings are reported at `store.jks#alias` (`#alias/1` and on for the rest of a chain), and a certificate that appears in several entries is reported once. Each private key entry is a high QR006 finding: the key is encrypted, but with the store's own password-based scheme, and it sits in the tree. A JCEKS secret key entry is a serialized Java object, so reading stops there and a low QR004 finding says how many entries were left unread; `keytool -list` shows them.
+
+PKCS#12 files (`.p12`, `.pfx`, and the extensionless `cacerts` of JDK 18 and later) usually encrypt their certificates, so they are opened only when they have no password or an empty one. An open file with a private key gives a critical QR006 finding, as an unencrypted PEM key does. A protected file gets a low QR004 finding saying that it was not read. Before opening a file, `qready` reads the iteration counts of its key derivation and MAC and stops above 1,000,000 (OpenSSL writes 2048 and the JDK 10000), because a crafted count would keep the scan busy for minutes; such a file is also reported as not read. Files with these extensions that are not PKCS#12 at all, such as kickstart `.ks` files, are skipped.
+
+The signature of a self-signed certificate (a trust anchor or a pinned certificate) is not rated, because nothing checks it: a root signed with SHA-1 is rated by its key, not reported as broken. This applies to certificate files too.
+
 ## Probing TLS and SSH servers
 
 ```console
@@ -265,6 +293,28 @@ Permissions: the job needs `contents: read`, plus `security-events: write` when 
 
 How the action stays safe: it installs `qready` with `uv sync --locked` from the lock file shipped with the action and sets `UV_NO_CONFIG=1` so a `uv.toml` in the scanned workspace cannot change that install, passes every input to the script through environment variables rather than expression interpolation, and pins its own actions to commit SHAs. CI runs zizmor and actionlint on it.
 
+## Migration plan
+
+`qready report` turns scan reports into the document a team works from. It lists:
+
+- the targets with open findings, the share of quantum-resistant assets and what changed since the previous scan;
+- what to migrate to, counted by replacement (for example how many items move to ML-KEM-768);
+- fix now: cryptography broken without a quantum computer and private keys in the tree;
+- migrate key exchange and encryption: harvest-now-decrypt-later exposure, which comes first;
+- migrate signatures;
+- review: algorithms or settings that could not be pinned down;
+- certificates that have expired or expire within a year, which are the cheapest ones to replace with post-quantum or hybrid certificates;
+- findings fixed since the previous scan.
+
+New findings are marked and listed first in each section. With `--store`, the plan uses the newest scan of each target among the last 500 stored scans and compares it with the one before. With `--previous`, each earlier report is matched to a report by target name; a report with no match gets a warning, and two for one target are an error. Scan each repository or server group with its own `--name` and `--store` into one directory to get one plan, and one dashboard, for all of them. Without `--name` the target is the directory name, so two repositories that are both called `app` would be counted as one:
+
+```console
+$ qready scan ~/src/api --name org/api --store inventory
+$ qready scan ~/src/web --name org/web --store inventory
+$ qready probe tls://shop.example.com ssh://bastion.example.com --name edge --store inventory
+$ qready report --store inventory -f html -o plan.html
+```
+
 ## Dashboard
 
 ```console
@@ -273,7 +323,7 @@ $ qready scan . --store .qready/scans      # repeat after changes, e.g. nightly
 $ qready dashboard --store .qready/scans
 ```
 
-Open http://127.0.0.1:8765/. The overview shows the latest scan by severity and by quantum status and a chart of the share of quantum-resistant algorithms across stored scans. Each scan page lists findings with reason, evidence and replacement and can be filtered by severity, category and text.
+Open http://127.0.0.1:8765/. When the store holds more than one target, the overview starts with an inventory: the newest scan of each target among the last 60 stored scans, with its counts and quantum-resistant share. Choosing a target shows its latest scan by severity and by quantum status and a chart of its quantum-resistant share over its own scans. Each scan page lists findings with reason, evidence and replacement and can be filtered by severity, category and text.
 
 The server only binds to loopback addresses, answers only `GET`, rejects requests whose `Host` header is not `127.0.0.1`, `localhost` or `::1`, and sends `Content-Security-Policy: default-src 'none'` with styles from its own origin only. Stored reports are validated before they are shown and every value from scanned files is escaped.
 

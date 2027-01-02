@@ -1,5 +1,26 @@
 {% extends "base.html" %}
 {% block content %}
+{% if inventory|length > 1 %}
+<section>
+  <h2>Inventory</h2>
+  <p class="muted">Newest scan of each target among the last stored scans.</p>
+  <table>
+    <thead><tr><th>Target</th><th>Scanned</th><th>Critical</th><th>High</th><th>Medium</th><th>Quantum-resistant</th></tr></thead>
+    <tbody>
+    {% for scan_id, s in inventory %}
+      <tr{% if s.target == selected %} class="selected"{% endif %}>
+        <td><a href="/?target={{ s.target|urlencode }}">{{ s.target }}</a></td>
+        <td><a href="/scans/{{ scan_id }}">{{ s.finished_at.strftime("%Y-%m-%d %H:%M") }}</a></td>
+        <td>{{ s.summary.get("critical", 0) }}</td>
+        <td>{{ s.summary.get("high", 0) }}</td>
+        <td>{{ s.summary.get("medium", 0) }}</td>
+        <td>{{ "%.0f"|format(shares[scan_id]) }}%</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 <h1>{{ latest.target }}</h1>
 <p class="muted">Latest scan {{ latest.finished_at.strftime("%Y-%m-%d %H:%M UTC") }}, {{ latest.files_scanned }} files</p>
 
@@ -14,7 +35,7 @@
 
 <section>
   <h2>Migration progress</h2>
-  <p class="muted">Share of detected algorithms that are quantum-resistant, per stored scan.</p>
+  <p class="muted">Share of detected algorithms that are quantum-resistant, per stored scan of {{ latest.target }}.</p>
   <svg class="chart" viewBox="0 0 640 180" role="img" aria-label="share of quantum-resistant algorithms over time">
     <line x1="24" y1="156" x2="616" y2="156" stroke="#bbb"/>
     <line x1="24" y1="24" x2="616" y2="24" stroke="#eee"/>
@@ -37,7 +58,7 @@
 </section>
 
 <section>
-  <h2>Stored scans</h2>
+  <h2>Scans of {{ latest.target }}</h2>
   <table>
     <thead><tr><th>Scan</th><th>Target</th><th>Critical</th><th>High</th><th>Medium</th><th>Quantum-resistant</th></tr></thead>
     <tbody>

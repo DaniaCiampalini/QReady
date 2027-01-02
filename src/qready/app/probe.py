@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from qready.app.scan import ScanResult, _finish
@@ -215,7 +216,13 @@ def _probe(
             return [], [(target.url, str(exc))]
         return ssh_findings(target, kexinit, ctx), []
     report, errors = tls.probe(target, timeout, with_certificate=with_certificate)
-    return tls_findings(target, report, ctx), [(target.url, e) for e in errors]
+    failed = [(target.url, e) for e in errors]
+    try:
+        return tls_findings(target, report, ctx), failed
+    except Exception as exc:
+        #a certificate the rating code cannot handle must not hide the key exchange finding
+        failed.append((target.url, f"certificate not rated: {type(exc).__name__}"))
+        return tls_findings(target, replace(report, certificate=None), ctx), failed
 
 
 def probe_targets(
@@ -237,6 +244,8 @@ def probe_targets(
             findings.extend(found)
             errors.extend(failed)
     name = ", ".join(t.url for t in targets[:3]) + (" ..." if len(targets) > 3 else "")
+    #the store keeps target names up to 500 characters
+    name = name if len(name) <= 480 else name[:476] + " ..."
     result = _finish(name, findings, WalkStats(), started, errors, truncated=False)
     result.endpoints = [t.url for t in targets]
     return result

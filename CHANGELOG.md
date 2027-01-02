@@ -2,15 +2,21 @@
 
 All notable changes are listed here. Versions follow semantic versioning.
 
-## Unreleased
+## 0.5.0 (2027-01-02)
 
 ### Added
 - Configuration scanner: TLS settings in nginx, Apache httpd, HAProxy and `openssl.cnf`, and SSH algorithms in `sshd_config` and `ssh_config`. It reports legacy protocols, missing TLS 1.3, key exchange groups without a hybrid post-quantum group, weak and RSA key transport cipher suites, deprecated SSH methods, weak SSH ciphers and MACs, and settings left to library defaults. Cipher strings are expanded with the running OpenSSL.
-- Kubernetes scanner: certificates and keys in `Secret` manifests (`data` and `stringData`, also inside `kind: List`) are decoded and rated.
-- `--only config` and `--only k8s`.
-- Both scanners went through an independent review before release; its findings (missed `http`-level settings in the Debian layout, false SSLv3 reports from a lone `MaxProtocol`, cipher exclusions read out of order, anonymous and NULL suites behind keywords, unstable ids for name-based virtual hosts, line-wrapped base64 in secrets, OpenSSH's first-value rule) were fixed with tests.
+- Kubernetes scanner: certificates and keys in the base64 `data` of `Secret` manifests (also inside `kind: List`) are decoded and rated.
+- `--only config`, `--only k8s` and `--only keystore`.
+- Keystore scanner: certificates in JKS and JCEKS stores are read without the store password and their private key entries are reported; PKCS#12 files, including the JDK's extensionless `cacerts`, are read when they have no password, with their private keys reported as unencrypted, and reported as not read otherwise.
+- `qready report`: a migration plan in Markdown or HTML from JSON reports or from a store, with fix-now items, key exchange before signatures, replacements counted, certificates expiring within a year, and new and fixed findings since the previous scan.
+- `--name` on `scan` and `probe` sets the target name, so several repositories and servers can share one store.
+- The dashboard shows an inventory of all targets in the store and draws the trend per target.
+- An independent review of the keystore scanner, the plan and the inventory led to these fixes, each with a test: PKCS#12 files with a huge iteration count are refused before the key derivation runs (they held a scan for minutes), one odd self-issued certificate no longer drops every finding of its file or endpoint, JCEKS entries after a secret key are counted instead of lost silently, private keys in keystores are reported, non-PKCS#12 files with keystore extensions are skipped, control characters in aliases are replaced, a CA repeated in several chains is reported once, naive timestamps in reports no longer stop `qready report`, expired certificates are marked, and an unwritable `-o` path is a usage error.
+- The configuration and Kubernetes scanners went through an independent review before release; its findings (missed `http`-level settings in the Debian layout, false SSLv3 reports from a lone `MaxProtocol`, cipher exclusions read out of order, anonymous and NULL suites behind keywords, unstable ids for name-based virtual hosts, line-wrapped base64 in secrets, OpenSSH's first-value rule) were fixed with tests.
 
 ### Changed
+- The signature of a self-signed certificate is no longer rated: trust anchors and pinned certificates are rated by their key, so old roots signed with SHA-1 are not reported as broken.
 - PyYAML is now a runtime dependency (safe loader only).
 - Dependabot proposes only digest updates for the Python base image; moving to a new Python version follows the test matrix.
 

@@ -7,6 +7,7 @@ Exit codes: 0 no finding at or above the threshold, 1 findings at or above it,
 from __future__ import annotations
 
 import json
+import re
 import sys
 from enum import StrEnum
 from pathlib import Path
@@ -15,7 +16,14 @@ from typing import Annotated, Any
 import typer
 
 from qready import __version__
-from qready.app.history import HistoryError, apply_baseline, load_baseline, store_result
+from qready.app.history import (
+    HistoryError,
+    apply_baseline,
+    load_baseline,
+    load_report,
+    store_result,
+)
+from qready.app.plan import build_plan, load_inputs
 from qready.app.probe import DEFAULT_TIMEOUT, probe_targets
 from qready.app.scan import ScanResult, scan_path
 from qready.core.catalog import resolve
@@ -24,6 +32,7 @@ from qready.core.models import AlgorithmRecord, Severity
 from qready.core.policy import Config, ConfigError, load_config
 from qready.probes.targets import MAX_TARGETS, TargetError, parse_targets
 from qready.reporters.cbom import to_cbom
+from qready.reporters.plan import to_html, to_markdown
 from qready.reporters.sarif import to_sarif
 from qready.reporters.text import to_json, to_text
 from qready.scanners.base import Scanner
@@ -32,6 +41,7 @@ from qready.scanners.code.rules import RuleError, builtin_rules, load_rules
 from qready.scanners.code.scanner import CodeScanner
 from qready.scanners.config.scanner import ConfigScanner
 from qready.scanners.k8s import KubernetesSecretScanner
+from qready.scanners.keystore import KeystoreScanner
 from qready.scanners.oci import ImageError, is_oci_layout
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=f"qready {__version__}")
@@ -48,8 +58,11 @@ def _write(text: str, out: Path | None) -> None:
     if out is None:
         sys.stdout.write(text if text.endswith("\n") else text + "\n")
     else:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+        except OSError as exc:
+            raise _fail(f"cannot write {out}: {exc.strerror or exc}") from exc
 
 
 def _fail(message: str) -> typer.Exit:
@@ -99,6 +112,27 @@ def _deliver(
         _write(json.dumps(to_json(result), indent=2), json_output)
 
 
+NAME = re.compile(r"[\w .:@/+-]{1,200}")
+
+
+def _name(value: str | None) -> str | None:
+    #one spelling per name, so single inner spaces only
+    if value is not None and (not NAME.fullmatch(value) or value != " ".join(value.split())):
+        raise typer.BadParameter(
+            "use up to 200 letters, digits, single spaces and . : @ / + - _, with no space at "
+            "either end"
+        )
+    return value
+
+
+NameOpt = Annotated[
+    str | None,
+    typer.Option(
+        help="name of this asset in the inventory, such as org/repo; defaults to the "
+        "directory, image or endpoint names",
+        callback=_name,
+    ),
+]
 FormatOpt = Annotated[Format, typer.Option("--format", "-f")]
 OutputOpt = Annotated[Path | None, typer.Option("--output", "-o", dir_okay=False)]
 ConfigOpt = Annotated[Path | None, typer.Option("--config", "-c", dir_okay=False)]
@@ -127,11 +161,14 @@ def scan(
     rules: Annotated[Path | None, typer.Option(help="extra rules TOML", dir_okay=False)] = None,
     fail_on: FailOnOpt = None,
     include_info: InfoOpt = False,
-    only: Annotated[str | None, typer.Option(help="comma separated: certs,code,config,k8s")] = None,
+    only: Annotated[
+        str | None, typer.Option(help="comma separated: certs,code,config,k8s,keystore")
+    ] = None,
     baseline: BaselineOpt = None,
     store: StoreOpt = None,
     sarif_output: SarifOpt = None,
     json_output: JsonOpt = None,
+    name: NameOpt = None,
     allow_unscanned_layers: Annotated[
         bool,
         typer.Option(
@@ -155,6 +192,7 @@ def scan(
         "code": CodeScanner(ruleset),
         "config": ConfigScanner(),
         "k8s": KubernetesSecretScanner(),
+        "keystore": KeystoreScanner(),
     }
     names = [n.strip() for n in only.split(",")] if only else list(available)
     unknown = [n for n in names if n not in available]
@@ -170,6 +208,8 @@ def scan(
         result = scan_path(target, cfg, scanners=[available[n] for n in names])
     except (LimitExceededError, ImageError, HistoryError) as exc:
         raise _fail(str(exc)) from exc
+    if name is not None:
+        result.target = name
     if known is not None:
         apply_baseline(result, known)
     _deliver(
@@ -224,6 +264,7 @@ def probe(
     store: StoreOpt = None,
     sarif_output: SarifOpt = None,
     json_output: JsonOpt = None,
+    name: NameOpt = None,
     allow_errors: Annotated[
         bool, typer.Option(help="do not fail when an endpoint cannot be checked")
     ] = False,
@@ -238,6 +279,8 @@ def probe(
         raise _fail(str(exc)) from exc
     threshold = _threshold(fail_on, cfg)
     result = probe_targets(parsed, cfg, timeout=timeout, with_certificate=certificate)
+    if name is not None:
+        result.target = name
     if known is not None:
         apply_baseline(result, known)
     _deliver(
@@ -259,6 +302,56 @@ def probe(
         raise typer.Exit(code=2)
     if threshold is not None and result.fails(threshold):
         raise typer.Exit(code=1)
+
+
+class PlanFormat(StrEnum):
+    MARKDOWN = "markdown"
+    HTML = "html"
+
+
+@app.command()
+def report(
+    reports: Annotated[
+        list[Path] | None,
+        typer.Argument(help="JSON reports from scan or probe --format json", dir_okay=False),
+    ] = None,
+    store: Annotated[
+        Path | None,
+        typer.Option(
+            help="use the newest scan of each target in this store, compared with the one "
+            "before it",
+            file_okay=False,
+        ),
+    ] = None,
+    previous: Annotated[
+        list[Path] | None,
+        typer.Option(help="earlier JSON reports to compare with, by target", dir_okay=False),
+    ] = None,
+    fmt: Annotated[PlanFormat, typer.Option("--format", "-f")] = PlanFormat.MARKDOWN,
+    out: OutputOpt = None,
+) -> None:
+    """Writes a migration plan from one or more scan reports: what to fix now, what to migrate
+    and to what, certificates that expire soon and what changed since the last scan."""
+    if bool(reports) == (store is not None):
+        raise _fail("give JSON reports or --store, not both and not neither")
+    try:
+        scans, before = load_inputs(reports or [], store)
+        if previous:
+            if store is not None:
+                raise HistoryError("--previous cannot be combined with --store")
+            before = [load_report(p) for p in previous]
+            targets = {s.target for s in scans}
+            seen: set[str] = set()
+            for scan in before:
+                if scan.target not in targets:
+                    typer.echo(f"warning: no report for {scan.target!r} to compare with", err=True)
+                elif scan.target in seen:
+                    raise HistoryError(f"two --previous reports for {scan.target!r}")
+                seen.add(scan.target)
+    except HistoryError as exc:
+        raise _fail(str(exc)) from exc
+    plan = build_plan(scans, before)
+    _write(to_markdown(plan) if fmt is PlanFormat.MARKDOWN else to_html(plan), out)
 
 
 @app.command()

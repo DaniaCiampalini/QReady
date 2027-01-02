@@ -722,10 +722,25 @@ def test_unexpected_exception_becomes_an_error(
     def boom(*_: object, **__: object) -> None:
         raise ValueError("bad key")
 
-    monkeypatch.setattr(probe_module, "certificate_finding", boom)
+    monkeypatch.setattr(probe_module, "tls_findings", boom)
     with tcp_server(openssl_handler(tmp_path)) as port:
         result = probe_targets([local("tls", port)], Config(), timeout=3)
     assert result.errors == [(f"tls://127.0.0.1:{port}", "internal error: ValueError")]
+
+
+def test_certificate_failure_keeps_the_key_exchange_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import qready.app.probe as probe_module
+
+    def boom(*_: object, **__: object) -> None:
+        raise ValueError("Invalid RSA PSS parameters")
+
+    monkeypatch.setattr(probe_module, "certificate_finding", boom)
+    with tcp_server(openssl_handler(tmp_path)) as port:
+        result = probe_targets([local("tls", port)], Config(), timeout=3)
+    assert result.errors == [(f"tls://127.0.0.1:{port}", "certificate not rated: ValueError")]
+    assert [f.rule_id for f in result.findings] == ["tls-kex"]
 
 
 def test_cli_probe_without_certificate_and_error_listing(tmp_path: Path) -> None:

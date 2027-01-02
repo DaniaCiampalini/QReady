@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Scope | `qready` CLI, image scanner, network probes, dashboard and GitHub Action, version 0.4.0 |
+| Scope | `qready` CLI, image scanner, network probes, dashboard and GitHub Action, version 0.5.0 |
 | Method | assets, actors, trust boundaries, STRIDE per boundary |
 | Last review | 2027-01-02 |
 
@@ -75,6 +75,10 @@
 | Elevation of privilege: server text injected into reports | 5, 8 | SSH names must be printable ASCII of at most 64 characters; evidence is clipped; text, SARIF and CBOM are serialised, and the dashboard escapes every value | done, tested |
 | Denial of service: a configuration file with deep nesting or millions of statements | 1 | readers cap statements at 20000 and nesting at 32, and raise an error that is reported for that file only | done, tested |
 | Denial of service or code execution through YAML | 1 | PyYAML safe loader only (no object construction); aliases are not expanded by the scanner, which reads only `kind`, `metadata`, `data` and `stringData`; base64 values are decoded strictly and capped at 1 MB | done, tested |
+| Denial of service: a crafted keystore with huge counts or lengths | 1 | at most 10000 entries and 64 certificates per chain, every length checked against the remaining bytes; a malformed store is an error for that file | done, tested |
+| Denial of service: a PKCS#12 file that declares a huge key derivation iteration count | 1 | the iteration counts are read from the DER before `load_pkcs12` runs, and a file above 1,000,000 is reported as not read | done, tested |
+| Terminal or report injection through keystore aliases and PKCS#12 friendly names | 2 | non-printable characters are replaced and names are cut at 200 characters before they reach any report | done, tested |
+| Elevation of privilege: scanned text injected into the migration plan | 1, 5 | Markdown cells escape pipes, brackets, backticks, `<`, `>`, `#` and newlines; the HTML plan escapes every value and contains no scripts | done, tested |
 | Misuse: the tool used to sweep networks | 8 | only named endpoints, no ranges, CIDR blocks or patterns, at most 64 per run and 4 in parallel; the command help says to probe only authorised systems | by design |
 
 ## Residual risks

@@ -7,11 +7,12 @@ import re
 import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
+from typing import Any
 
 from cryptography import x509
-from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa, x448, x25519
+from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, padding, rsa, x448, x25519
 from cryptography.utils import CryptographyDeprecationWarning
 
 from qready.core.catalog import FAMILIES, Algorithm, Primitive, resolve
@@ -161,6 +162,39 @@ def _signature_algorithm(cert: x509.Certificate) -> Algorithm | None:
     return algo
 
 
+def _self_signed(cert: x509.Certificate) -> bool:
+    if cert.issuer != cert.subject:
+        return False
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            cert.verify_directly_issued_by(cert)
+    except (ValueError, TypeError, InvalidSignature, UnsupportedAlgorithm):
+        #cryptography refuses sha-1 and md5 here, which old roots use; check those by hand
+        return _legacy_self_signature(cert)
+    return True
+
+
+def _legacy_self_signature(cert: x509.Certificate) -> bool:
+    try:
+        key = cert.public_key()
+        digest = cert.signature_hash_algorithm
+        if digest is None:
+            return False
+        if isinstance(key, rsa.RSAPublicKey):
+            key.verify(cert.signature, cert.tbs_certificate_bytes, padding.PKCS1v15(), digest)
+        elif isinstance(key, ec.EllipticCurvePublicKey):
+            key.verify(cert.signature, cert.tbs_certificate_bytes, ec.ECDSA(digest))
+        elif _DSA and isinstance(key, _DSA):
+            legacy: Any = key
+            legacy.verify(cert.signature, cert.tbs_certificate_bytes, digest)
+        else:
+            return False
+    except (InvalidSignature, ValueError, TypeError, UnsupportedAlgorithm):
+        return False
+    return True
+
+
 def certificate_finding(
     cert: x509.Certificate,
     *,
@@ -170,14 +204,16 @@ def certificate_finding(
     ctx: ScanContext,
     scanner: str,
 ) -> Finding:
-    """One finding for an X.509 certificate, rated by the weaker of its key and signature."""
+    """One finding for an X.509 certificate, rated by the weaker of its key and signature. The
+    signature of a self-signed certificate does not count: a root or a pinned certificate is
+    trusted as it is, and nobody checks its self-signature, so its hash cannot be attacked."""
     pub = key_algorithm(cert.public_key(), signing=True)
     sig = _signature_algorithm(cert)
     not_after = cert.not_valid_after_utc
     verdicts = []
     if pub is not None:
         verdicts.append(assess(pub, path, ctx.policy, valid_until=not_after, now=ctx.now))
-    if sig is not None:
+    if sig is not None and not _self_signed(cert):
         verdicts.append(assess(sig, path, ctx.policy, valid_until=not_after, now=ctx.now))
     if verdicts:
         category, severity, reason = min(verdicts, key=lambda v: v[1].rank)

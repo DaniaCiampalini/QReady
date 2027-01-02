@@ -131,17 +131,30 @@ def create_app(store: Path) -> FastAPI:
         return loaded
 
     @app.get("/", response_class=HTMLResponse)
-    def index(request: Request) -> HTMLResponse:
+    def index(
+        request: Request, target: str | None = None
+    ) -> HTMLResponse:
         scans = recent()
         if not scans:
             return render(request, "empty.html", store=str(store))
-        trend = line_points([(sid[:15], resistant_share(s)) for sid, s in scans])
-        latest_id, latest = scans[-1]
+        #newest scan of each target, newest target first
+        inventory: dict[str, tuple[str, StoredScan]] = {}
+        for sid, s in reversed(scans):
+            inventory.setdefault(s.target, (sid, s))
+        #an unknown or oversized name gets the same page as any other bad link
+        if target is not None and (len(target) > 500 or target not in inventory):
+            return render(request, "badrequest.html", status=400)
+        selected = target if target is not None else scans[-1][1].target
+        history = [(sid, s) for sid, s in scans if s.target == selected]
+        trend = line_points([(sid[:15], resistant_share(s)) for sid, s in history])
+        latest_id, latest = history[-1]
         status = Counter(f.algorithm.status for f in latest.findings if f.algorithm)
         return render(
             request,
             "index.html",
-            scans=list(reversed(scans)),
+            scans=list(reversed(history)),
+            inventory=list(inventory.values()),
+            selected=selected,
             latest_id=latest_id,
             latest=latest,
             share=resistant_share(latest),

@@ -38,6 +38,8 @@ class StoredScan(BaseModel):
     truncated: bool = False
     findings: list[Finding]
     new_findings: list[str] | None = None
+    errors: list[dict[str, str]] = Field(default_factory=list)
+    endpoints: list[str] | None = None
 
 
 def _read_json(path: Path) -> object:
@@ -111,3 +113,31 @@ def load_scan(store: Path, scan_id: str) -> StoredScan:
         return StoredScan.model_validate(_read_json(path))
     except ValidationError as exc:
         raise HistoryError(f"{path.name} is not a valid scan report") from exc
+
+
+def load_report(path: Path) -> StoredScan:
+    """A JSON report written by `qready scan` or `qready probe` with `--format json`."""
+    try:
+        return StoredScan.model_validate(_read_json(path))
+    except ValidationError as exc:
+        raise HistoryError(f"{path} is not a valid qready JSON report") from exc
+
+
+MAX_INVENTORY = 500
+
+
+def latest_by_target(store: Path) -> tuple[list[StoredScan], list[StoredScan]]:
+    """The newest scan of each target among the last MAX_INVENTORY scans in the store, and the
+    scan before it where there is one. Unreadable reports are skipped."""
+    latest: dict[str, StoredScan] = {}
+    previous: dict[str, StoredScan] = {}
+    for scan_id in reversed(list_scans(store)[-MAX_INVENTORY:]):
+        try:
+            scan = load_scan(store, scan_id)
+        except (HistoryError, OSError):
+            continue
+        if scan.target not in latest:
+            latest[scan.target] = scan
+        elif scan.target not in previous:
+            previous[scan.target] = scan
+    return list(latest.values()), list(previous.values())

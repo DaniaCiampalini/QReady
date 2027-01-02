@@ -24,3 +24,5 @@ code { font-size: 12px; word-break: break-all; }
 .pill.new { background: var(--accent); color: #fff; }
 .st-classically-broken { fill: #9b2226; } .st-quantum-vulnerable { fill: #ca6702; }
 .st-quantum-weakened { fill: #ee9b00; } .st-unknown { fill: #bbb; } .st-quantum-resistant { fill: #2a9d8f; }
+
+tr.selected td { background: #eef6fb; }
