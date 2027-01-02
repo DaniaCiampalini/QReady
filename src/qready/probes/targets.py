@@ -6,8 +6,15 @@ import ipaddress
 import re
 from dataclasses import dataclass
 
+from qready.probes.starttls import IMPLICIT_TLS_PORTS, STARTTLS_PORTS
+
 MAX_TARGETS = 64
-DEFAULT_PORTS = {"tls": 443, "ssh": 22}
+DEFAULT_PORTS = {
+    "tls": 443,
+    "ssh": 22,
+    **STARTTLS_PORTS,
+    **IMPLICIT_TLS_PORTS,
+}
 
 _LABEL = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
 
@@ -53,8 +60,8 @@ def _host(raw: str) -> str:
 
 
 def parse_target(text: str) -> Target:
-    """tls://host[:port], ssh://host[:port] or a bare host[:port] (TLS). IPv6 goes in
-    brackets: tls://[2001:db8::1]:8443."""
+    """scheme://host[:port] for the schemes in DEFAULT_PORTS, or a bare host[:port] (TLS).
+    IPv6 goes in brackets: tls://[2001:db8::1]:8443."""
     raw = text.strip()
     if not raw or len(raw) > 300:
         raise TargetError(f"invalid target {text!r}")
@@ -63,7 +70,8 @@ def parse_target(text: str) -> Target:
         scheme, rest = "tls", raw
     scheme = scheme.lower()
     if scheme not in DEFAULT_PORTS:
-        raise TargetError(f"unsupported scheme {scheme!r} (use tls:// or ssh://)")
+        known = ", ".join(f"{s}://" for s in DEFAULT_PORTS)
+        raise TargetError(f"unsupported scheme {scheme!r} (use one of {known})")
     if any(c in rest for c in "/?#@*,"):
         raise TargetError(f"invalid target {text!r}: give one host, not a path or a range")
     port: str | None = None

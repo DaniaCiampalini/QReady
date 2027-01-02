@@ -14,5 +14,7 @@ Each record states the context, the options considered, the decision and its con
 | [0008](0008-github-action.md) | Composite GitHub Action that installs from the lock file | Accepted |
 | [0009](0009-network-probes.md) | Network probes that read the first server message only | Accepted |
 | [0010](0010-releases-and-distribution.md) | Releases on PyPI and GHCR, built and attested by GitHub Actions | Accepted |
+| [0011](0011-migration-deadlines.md) | Migration deadlines from published transition plans | Accepted |
+| [0012](0012-starttls-and-ssh-host-keys.md) | STARTTLS probes and one ECDH step to read SSH host keys | Accepted |
 
 New decisions get the next number and follow the same template.

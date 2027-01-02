@@ -8,7 +8,7 @@ from typing import Any
 
 from qready import __version__
 from qready.app.scan import ScanResult
-from qready.core.models import AlgorithmRecord, AssetType, Finding, Severity
+from qready.core.models import AlgorithmRecord, AssetType, Deadline, Finding, Severity
 
 _MODES = {"cbc", "ecb", "ccm", "gcm", "cfb", "ofb", "ctr"}
 _PADDINGS = {
@@ -90,6 +90,7 @@ def to_cbom(result: ScanResult) -> dict[str, Any]:
     components: dict[str, dict[str, Any]] = {}
     worst: dict[str, Severity] = {}
     functions: dict[str, set[str]] = {}
+    due: dict[str, Deadline] = {}
 
     def add_algorithm(algo: AlgorithmRecord) -> str:
         ref = _ref("algorithm", algo.name)
@@ -102,6 +103,10 @@ def to_cbom(result: ScanResult) -> dict[str, Any]:
         if ref not in worst or f.severity.rank < worst[ref].rank:
             worst[ref] = f.severity
         functions.setdefault(ref, set()).update(fn for fn in f.crypto_functions if fn in _FUNCTIONS)
+        #one asset seen in several places is due at its earliest date
+        d = f.deadline
+        if d is not None and (ref not in due or d.migrate_by < due[ref].migrate_by):
+            due[ref] = d
 
     for f in result.findings:
         if f.asset_type is AssetType.ALGORITHM and f.algorithm is not None:
@@ -185,6 +190,15 @@ def to_cbom(result: ScanResult) -> dict[str, Any]:
         if ref in worst:
             comp.setdefault("properties", []).append(
                 {"name": "qready:severity", "value": worst[ref].value}
+            )
+        if ref in due:
+            d = due[ref]
+            comp.setdefault("properties", []).extend(
+                [
+                    {"name": "qready:migrate-by", "value": d.migrate_by.isoformat()},
+                    {"name": "qready:deadline-profile", "value": d.profile},
+                    {"name": "qready:deadline-source", "value": d.source},
+                ]
             )
 
     return {

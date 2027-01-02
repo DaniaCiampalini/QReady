@@ -27,6 +27,7 @@ from qready.app.plan import build_plan, load_inputs
 from qready.app.probe import DEFAULT_TIMEOUT, probe_targets
 from qready.app.scan import ScanResult, scan_path
 from qready.core.catalog import resolve
+from qready.core.deadlines import Profile
 from qready.core.fs import LimitExceededError
 from qready.core.models import AlgorithmRecord, Severity
 from qready.core.policy import Config, ConfigError, load_config
@@ -68,6 +69,12 @@ def _write(text: str, out: Path | None) -> None:
 def _fail(message: str) -> typer.Exit:
     typer.echo(f"error: {message}", err=True)
     return typer.Exit(code=2)
+
+
+def _with_profile(cfg: Config, profile: Profile | None) -> Config:
+    if profile is None:
+        return cfg
+    return cfg.model_copy(update={"policy": cfg.policy.model_copy(update={"deadlines": profile})})
 
 
 def _threshold(fail_on: str | None, cfg: Config) -> Severity | None:
@@ -147,6 +154,13 @@ StoreOpt = Annotated[
 SarifOpt = Annotated[
     Path | None, typer.Option(help="also write SARIF to this file", dir_okay=False)
 ]
+DeadlinesOpt = Annotated[
+    Profile | None,
+    typer.Option(
+        help="timeline for migrate-by dates: nist (NIST, December 2026), nist-ir8547, cnsa2, "
+        "eu, eu-high-risk or none; overrides policy.deadlines"
+    ),
+]
 JsonOpt = Annotated[
     Path | None, typer.Option(help="also write the JSON report to this file", dir_okay=False)
 ]
@@ -169,6 +183,7 @@ def scan(
     sarif_output: SarifOpt = None,
     json_output: JsonOpt = None,
     name: NameOpt = None,
+    deadlines: DeadlinesOpt = None,
     allow_unscanned_layers: Annotated[
         bool,
         typer.Option(
@@ -180,7 +195,7 @@ def scan(
     """Inventories cryptography under TARGET (a directory, a file or an OCI image layout
     as a directory or tar) and rates its quantum risk."""
     try:
-        cfg = load_config(config)
+        cfg = _with_profile(load_config(config), deadlines)
         ruleset = builtin_rules()
         if rules is not None:
             ruleset = ruleset.merged(load_rules(rules))
@@ -245,8 +260,9 @@ def probe(
     targets: Annotated[
         list[str],
         typer.Argument(
-            help=f"tls://host[:port] or ssh://host[:port], at most {MAX_TARGETS}; "
-            "a bare host means TLS on 443"
+            help=f"tls://, ssh://, smtp://, imap://, pop3://, ldap://, postgres:// (STARTTLS) "
+            f"or smtps://, imaps://, pop3s://, ldaps:// followed by host[:port], at most "
+            f"{MAX_TARGETS}; a bare host means TLS on 443"
         ),
     ],
     fmt: FormatOpt = Format.TEXT,
@@ -265,6 +281,7 @@ def probe(
     sarif_output: SarifOpt = None,
     json_output: JsonOpt = None,
     name: NameOpt = None,
+    deadlines: DeadlinesOpt = None,
     allow_errors: Annotated[
         bool, typer.Option(help="do not fail when an endpoint cannot be checked")
     ] = False,
@@ -272,7 +289,7 @@ def probe(
     """Asks TLS and SSH servers which key exchange and signature algorithms they offer.
     Probe only systems you own or are authorised to test."""
     try:
-        cfg = load_config(config)
+        cfg = _with_profile(load_config(config), deadlines)
         parsed = parse_targets(targets)
         known = load_baseline(baseline) if baseline is not None else None
     except (ConfigError, TargetError, HistoryError, OSError) as exc:
@@ -329,11 +346,17 @@ def report(
     ] = None,
     fmt: Annotated[PlanFormat, typer.Option("--format", "-f")] = PlanFormat.MARKDOWN,
     out: OutputOpt = None,
+    config: ConfigOpt = None,
+    deadlines: DeadlinesOpt = None,
 ) -> None:
     """Writes a migration plan from one or more scan reports: what to fix now, what to migrate
     and to what, certificates that expire soon and what changed since the last scan."""
     if bool(reports) == (store is not None):
         raise _fail("give JSON reports or --store, not both and not neither")
+    try:
+        profile = _with_profile(load_config(config), deadlines).policy.deadlines
+    except ConfigError as exc:
+        raise _fail(str(exc)) from exc
     try:
         scans, before = load_inputs(reports or [], store)
         if previous:
@@ -350,7 +373,7 @@ def report(
                 seen.add(scan.target)
     except HistoryError as exc:
         raise _fail(str(exc)) from exc
-    plan = build_plan(scans, before)
+    plan = build_plan(scans, before, deadlines=profile)
     _write(to_markdown(plan) if fmt is PlanFormat.MARKDOWN else to_html(plan), out)
 
 

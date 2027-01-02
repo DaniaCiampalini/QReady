@@ -6,6 +6,7 @@ from typing import Any
 
 from qready import __version__
 from qready.app.scan import ScanResult
+from qready.core.deadlines import DUE_NOW
 from qready.core.models import Severity
 
 
@@ -55,6 +56,10 @@ def to_text(result: ScanResult, *, include_info: bool = False) -> str:
         tag = " NEW" if result.new_ids is not None and f.id in result.new_ids else ""
         lines.append(f"[{f.severity.value.upper():8}] {f.category.value} {where}{tag}")
         lines.append(f"           {f.reason}")
+        if f.deadline is not None and f.category not in DUE_NOW:
+            late = ", overdue" if f.deadline.overdue else ""
+            by = f.deadline.migrate_by
+            lines.append(f"           migrate by {by}{late} ({f.deadline.source})")
     layers = len(result.unscanned_layers)
     if layers:
         lines.append(f"{layers} image layer(s) were not scanned (see errors in the JSON output)")

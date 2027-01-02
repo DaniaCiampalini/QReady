@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import mlkem, x25519
 
 from qready.core.catalog import FAMILIES, Algorithm
+from qready.probes import starttls
 from qready.probes.net import (
     Deadline,
     ProbeError,
@@ -290,6 +291,7 @@ def hello_exchange(target: Target, deadline: Deadline, offer: Offer) -> ServerRe
     session_id = os.urandom(32)
     record = client_hello(None if target.is_ip else target.host, offer, session_id)
     with connect(target.host, target.port, deadline) as sock:
+        starttls.negotiate(sock, target.scheme, deadline)
         send_all(sock, record, deadline)
         return read_reply(sock, deadline, offer, session_id)
 
@@ -305,6 +307,7 @@ def fetch_certificate(target: Target, deadline: Deadline) -> x509.Certificate:
     with contextlib.suppress(ssl.SSLError):
         ctx.set_ciphers("ALL:@SECLEVEL=0")
     with connect(target.host, target.port, deadline) as raw:
+        starttls.negotiate(raw, target.scheme, deadline)
         raw.settimeout(deadline.remaining())
         try:
             with ctx.wrap_socket(

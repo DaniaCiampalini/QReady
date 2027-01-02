@@ -24,7 +24,7 @@
 
 <p class="muted">{{ total }} findings{% if total > rows|length %}, showing the first {{ rows|length }}{% endif %}</p>
 <table>
-  <thead><tr><th>Severity</th><th>Category</th><th>Location</th><th>Algorithm</th><th>Reason</th></tr></thead>
+  <thead><tr><th>Severity</th><th>Category</th><th>Location</th><th>Algorithm</th><th>Migrate by</th><th>Reason</th></tr></thead>
   <tbody>
   {% for f in rows %}
     <tr>
@@ -32,6 +32,7 @@
       <td>{{ f.category.value }}</td>
       <td><code>{{ f.location.path }}{% if f.location.line %}:{{ f.location.line }}{% endif %}</code></td>
       <td>{{ f.algorithm.name if f.algorithm else "" }}</td>
+      <td>{% if f.deadline %}<span title="{{ f.deadline.source }}">{{ "now" if f.category.value in ("QR001", "QR006") else f.deadline.migrate_by }}</span>{% if f.deadline.overdue %} <span class="pill sev-critical">overdue</span>{% endif %}{% endif %}</td>
       <td>{{ f.reason }}<div class="evidence"><code>{{ f.evidence }}</code></div></td>
     </tr>
   {% endfor %}

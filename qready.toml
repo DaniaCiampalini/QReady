@@ -5,9 +5,10 @@ migration_years = 5
 crqc_years = 10
 fail_on = "high"
 
-# the TLS probe sends throwaway X25519 shares next to ML-KEM; nothing it protects outlives the probe
+# the TLS probe sends throwaway X25519 shares next to ML-KEM, and the SSH probe a throwaway
+# ECDH key to read the host key; nothing either protects outlives the probe
 [[policy.override]]
-paths = ["src/qready/probes/tls.py"]
+paths = ["src/qready/probes/tls.py", "src/qready/probes/ssh.py"]
 shelf_life_years = 0
 
 [scan]

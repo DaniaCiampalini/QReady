@@ -6,7 +6,7 @@
 [![PyPI](https://img.shields.io/pypi/v/qready)](https://pypi.org/project/qready/)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DaniaCiampalini/QReady/blob/main/LICENSE)
 
-**Find the cryptography that quantum computers will break, in your code, certificates, keystores, server configuration, Kubernetes secrets, container images and live TLS and SSH servers, and get a migration plan your team can work from.**
+**Find the cryptography that quantum computers will break, in your code, certificates, keystores, server configuration, Kubernetes secrets, container images and live TLS, SSH, mail, LDAP and PostgreSQL servers, and get a migration plan dated against NIST's December 2026 timelines, CNSA 2.0 or the EU roadmap.**
 
 `qready` builds a cryptographic inventory as a CycloneDX 1.6 CBOM, flags what is broken today and what Shor's algorithm will break, ranks the work with Mosca's inequality and reports it to the terminal, to GitHub code scanning (SARIF) and to a local dashboard that tracks migration over time.
 
@@ -47,7 +47,7 @@ $ qready scan path/to/repo
 ```
 
 ```text
-qready 0.5.0: 7 files scanned in fixtures
+qready 0.6.0: 7 files scanned in fixtures
   critical 13  high 13  medium 2  low 1  info 6
 [CRITICAL] QR001 certs/legacy-sha1.crt:1
            certificate CN=legacy-sha1.example.test: RSA with SHA-1 is insecure today;
@@ -64,9 +64,11 @@ $ qready scan . --format cbom -o cbom.json                  # CycloneDX 1.6 inve
 $ qready scan . --format sarif -o qready.sarif              # for GitHub code scanning
 $ qready scan app-image.tar                                  # OCI image (podman save --format oci-archive)
 $ qready probe example.com ssh://git.example.com            # does the server offer ML-KEM?
+$ qready probe smtp://mx.example.com ldap://dir.example.com # through STARTTLS
 $ qready scan . --baseline last.json                         # fail only on new findings
 $ qready scan ~/src/api --name org/api --store inventory     # one inventory for many repos
 $ qready report --store inventory -f html -o plan.html       # the migration plan
+$ qready report --store inventory --deadlines eu-high-risk   # dated for the EU 2030 milestone
 $ qready scan . --store .qready/scans && qready dashboard    # history and trends
 $ qready explain "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"     # how a name is interpreted
 ```
@@ -81,10 +83,11 @@ The exit code is `0` when nothing reaches the `fail_on` threshold (default `high
 | Certificates and keys | X.509 (PEM, DER), public and private keys, OpenSSH keys, `authorized_keys`, `known_hosts` | rated on key and signature; ML-DSA and ML-KEM keys recognised as quantum-resistant |
 | Server configuration | nginx, Apache httpd, HAProxy, `openssl.cnf`, `sshd_config` and `ssh_config` | protocol versions, cipher suites, key exchange groups and SSH algorithms; cipher strings expanded with OpenSSL |
 | Kubernetes | `Secret` manifests | certificates and keys in `data` decoded and rated |
-| Keystores | JKS, JCEKS, PKCS#12 | certificates in Java keystores read without the store password |
+| Keystores | JKS, JCEKS, PKCS#12 | certificates in Java keystores read without the store password, private key entries reported |
 | Container images | OCI image layout, as a directory or an uncompressed tar | every layer digest verified, layers read in memory, files deleted in later layers still reported |
 | TLS servers | the group chosen for a ClientHello offering X25519MLKEM768, TLS version, certificate | only the first server message is read, so no session is set up |
-| SSH servers | key exchange and host key algorithms from `SSH_MSG_KEXINIT` | `mlkem768x25519-sha256` and `sntrup761x25519-sha512` count as post-quantum |
+| Mail, LDAP and PostgreSQL | the same, after SMTP, IMAP or POP3 STARTTLS, LDAP StartTLS or the PostgreSQL `SSLRequest`, and on the implicit TLS ports | each protocol's plaintext step follows its RFC or the PostgreSQL protocol docs |
+| SSH servers | key exchange and host key algorithms from `SSH_MSG_KEXINIT`, and the size and fingerprint of an RSA or DSA host key | `mlkem768x25519-sha256` and `sntrup761x25519-sha512` count as post-quantum; the connection closes before any authentication |
 
 Libraries covered by the 64 built-in rules:
 
@@ -123,6 +126,17 @@ shelf_life_years = 25
 ```
 
 Each finding names the replacement: ML-KEM-768 (FIPS 203) for key establishment, ML-DSA-65 (FIPS 204) or SLH-DSA (FIPS 205) for signatures, AES-256-GCM for weak ciphers, SHA-256 or SHA3-256 for weak hashes.
+
+Each finding also gets a migrate-by date from a published timeline, chosen with `deadlines` in the policy or `--deadlines`:
+
+| Profile | Quantum-vulnerable algorithms are due | Source |
+|---|---|---|
+| `nist` (default) | 2027-12-31 for curves under 384 bits (P-256, X25519, Ed25519); 2032-12-31 for RSA, larger curves and finite-field DH; DSA now | NIST crypto transition timelines, 30 December 2026, which supersede IR 8547 |
+| `nist-ir8547` | 2035-12-31 | NIST IR 8547, October 2026 |
+| `cnsa2` | 2031-12-31, or 2033 for HTTPS endpoints; ML-KEM-768, ML-DSA-65, SLH-DSA, AES-128 and SHA-256 also fall short | NSA CNSA 2.0, with FAQ v2.1 of December 2024 |
+| `eu`, `eu-high-risk` | 2035-12-31, or 2030-12-31 for high-risk use cases | NIS Cooperation Group roadmap, June 2025 |
+
+Algorithms broken today and private keys in the tree are due now under every profile.
 
 ## Outputs
 
@@ -178,7 +192,7 @@ A scanner runs on untrusted input with access to source code and CI tokens, so i
 - Network: probes contact only endpoints named on the command line (no ranges or patterns, at most 64), every read is bounded and under a deadline, the ML-KEM and X25519 keys in each hello are thrown away and no handshake is completed; an endpoint that cannot be checked makes the run exit with code 2.
 - Secrets: key material never enters a report.
 - Supply chain: dependencies locked with hashes and audited, every action pinned to a commit, Dependabot with a 7-day cooldown, CodeQL, Bandit, zizmor and actionlint in CI, OpenSSF Scorecard, and `qready` scans its own repository. Releases are published with PyPI trusted publishing (no stored token) and GitHub artifact attestations; the container image runs as an unprivileged user and installs only hash-checked dependencies ([ADR-0010](https://github.com/DaniaCiampalini/QReady/blob/main/docs/adr/0010-releases-and-distribution.md)).
-- Tests: 444 tests, 94% branch coverage, mypy strict; fixtures for every language with exact expected findings; tests for hostile archives, index fan-out, digest tampering, XSS through scanned content, DNS rebinding and malformed TLS and SSH replies; the probes are also tested against real OpenSSL servers, including OpenSSL 3.5 accepting the X25519MLKEM768 share.
+- Tests: 529 tests, 94% branch coverage, mypy strict; fixtures for every language with exact expected findings; tests for hostile archives, index fan-out, digest tampering, XSS through scanned content, DNS rebinding and malformed TLS and SSH replies; the probes are also tested against real OpenSSL servers, including OpenSSL 3.5 accepting the X25519MLKEM768 share.
 - Review: M3 and M4 went through independent code review. For M3 it found an index fan-out denial of service, ways to make a damaged image pass the gate and defects in the dashboard, the store and the action. For M4 it found two ways for an unreadable endpoint to pass with exit code 0 and a timeout that grew with the number of DNS addresses. Each was fixed with a regression test.
 
 The [threat model](https://github.com/DaniaCiampalini/QReady/blob/main/docs/threat-model.md) lists every threat and its status.
@@ -194,8 +208,9 @@ The [threat model](https://github.com/DaniaCiampalini/QReady/blob/main/docs/thre
 | ✅ M4 | network probes: TLS ClientHello offering X25519MLKEM768, SSH KEXINIT |
 | ✅ 0.4 | releases on PyPI and GHCR with provenance, adoption guide |
 | ✅ 0.5 | server configuration, Kubernetes secrets, keystores, migration plan (`qready report`), multi-target inventory in the dashboard |
+| ✅ 0.6 | migration deadlines (NIST December 2026 timelines, IR 8547, CNSA 2.0, EU roadmap), STARTTLS probes, SSH host key sizes, SHA-3 and DSA-SHA-2 certificate signatures, Python 3.14 |
 
-Known limits: static detection sees what its rules describe; algorithm names built at runtime and key sizes set far from the algorithm are missed or reported without a size; zstd-compressed layers need Python 3.14; probes do not speak STARTTLS and cannot see SSH host key sizes. A clean report means no rule matched.
+Known limits: static detection sees what its rules describe; algorithm names built at runtime and key sizes set far from the algorithm are missed or reported without a size; zstd-compressed layers need Python 3.14; probes do not speak XMPP, FTP or MySQL STARTTLS, and read SSH host key sizes only through an ECDH key exchange. A clean report means no rule matched.
 
 ## Documentation
 

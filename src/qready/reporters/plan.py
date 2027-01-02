@@ -7,6 +7,7 @@ import re
 
 from qready import __version__
 from qready.app.plan import SECTIONS, Item, Plan, TargetPlan
+from qready.core.deadlines import DUE_NOW
 from qready.core.models import Severity, clip
 
 _NOTE = 180
@@ -45,6 +46,40 @@ def _notes(item: Item) -> str:
     return "; ".join(bits)
 
 
+def _by(item: Item) -> str:
+    d = item.deadline
+    if d is None:
+        return ""
+    if item.finding.category in DUE_NOW:
+        return "now"
+    return f"{d.migrate_by} (overdue)" if d.overdue else str(d.migrate_by)
+
+
+_PROFILE_TEXT = {
+    "nist": "Dates follow NIST's crypto transition timelines of 30 December 2026, which "
+    "supersede IR 8547: elliptic curves under 384 bits (P-256, Ed25519, X25519) are "
+    "disallowed after 2027, RSA, larger curves and finite-field DH after 2032, and DSA now.",
+    "nist-ir8547": "Dates follow NIST IR 8547 (October 2026), superseded in December 2026: "
+    "quantum-vulnerable public key algorithms are deprecated after 2030 and disallowed after "
+    "2035.",
+    "cnsa2": "Dates follow NSA CNSA 2.0 (advisory of September 2022, FAQ v2.1 of December "
+    "2024): CNSA 2.0 is mandated from 31 December 2031, and web servers and cloud services "
+    "use it exclusively by 2033.",
+    "eu": "Dates follow the EU coordinated PQC roadmap (NIS Cooperation Group, June 2025): "
+    "high-risk use cases by the end of 2030, all others by the end of 2035.",
+    "eu-high-risk": "Dates follow the EU coordinated PQC roadmap (NIS Cooperation Group, June "
+    "2025), treating every item as a high-risk use case due by the end of 2030.",
+}
+
+
+def _deadline_intro(plan: Plan) -> str:
+    return (
+        f"{_PROFILE_TEXT.get(plan.profile.value, '')} Broken algorithms and private keys in the "
+        "tree are due now and are not counted here. Run qready report with --deadlines "
+        "nist, nist-ir8547, cnsa2, eu or eu-high-risk for another timeline."
+    )
+
+
 def _expiry(item: Item, plan: Plan) -> str:
     if item.expires is None:
         return ""
@@ -71,6 +106,10 @@ def to_markdown(plan: Plan) -> str:
             f"| {_md(t.target)} | {t.scanned_at:%Y-%m-%d} | {_counts(t)}{errors} | "
             f"{_share(t)} | {_change(t)} |"
         )
+    if plan.due:
+        out += ["", "## Deadlines", "", _deadline_intro(plan), "",
+                "| Migrate by | Items | Overdue |", "|---|---|---|"]
+        out += [f"| {d} | {n} | {late} |" for d, n, late in plan.due]
     if plan.replacements:
         out += ["", "## What to migrate to", "", "| Replacement | Items |", "|---|---|"]
         out += [f"| {_md(r)} | {n} |" for r, n in plan.replacements]
@@ -79,11 +118,13 @@ def to_markdown(plan: Plan) -> str:
         if not items:
             continue
         out += ["", f"## {section.title} ({len(items)})", "", section.advice, ""]
-        out += ["| Severity | Asset | Where | Replace with | Notes |", "|---|---|---|---|---|"]
+        out += ["| Severity | Asset | Where | Replace with | Migrate by | Notes |",
+                "|---|---|---|---|---|---|"]
         for item in items:
             out.append(
                 f"| {item.finding.severity.value} | {_md(item.asset)} | "
-                f"{_md(_where(item, many))} | {_md(item.replacement)} | {_md(_notes(item))} |"
+                f"{_md(_where(item, many))} | {_md(item.replacement)} | {_md(_by(item))} | "
+                f"{_md(_notes(item))} |"
             )
     if plan.expiring:
         out += ["", "## Certificates expired or expiring within a year", "",
@@ -154,6 +195,10 @@ def to_html(plan: Plan) -> str:
             ],
         ),
     ]
+    if plan.due:
+        parts += ["<h2>Deadlines</h2>", f"<p>{_h(_deadline_intro(plan))}</p>",
+                  _table(["Migrate by", "Items", "Overdue"],
+                         [[_td(d), _td(n), _td(late)] for d, n, late in plan.due])]
     if plan.replacements:
         rows = [[_td(r), _td(n)] for r, n in plan.replacements]
         parts += ["<h2>What to migrate to</h2>", _table(["Replacement", "Items"], rows)]
@@ -164,10 +209,13 @@ def to_html(plan: Plan) -> str:
         parts += [f"<h2>{_h(section.title)} ({len(items)})</h2>", f"<p>{_h(section.advice)}</p>"]
         rows = [
             [_td(i.finding.severity.value, i.finding.severity.value), _td(i.asset),
-             _td(_where(i, many)), _td(i.replacement), _td(_notes(i), "new" if i.new else "")]
+             _td(_where(i, many)), _td(i.replacement), _td(_by(i)),
+             _td(_notes(i), "new" if i.new else "")]
             for i in items
         ]
-        parts.append(_table(["Severity", "Asset", "Where", "Replace with", "Notes"], rows))
+        parts.append(
+            _table(["Severity", "Asset", "Where", "Replace with", "Migrate by", "Notes"], rows)
+        )
     if plan.expiring:
         parts.append("<h2>Certificates expired or expiring within a year</h2>")
         parts.append(_table(

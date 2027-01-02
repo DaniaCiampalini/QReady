@@ -8,8 +8,9 @@ This guide covers everything needed to run QuantumReady (`qready`): installation
 - [Scanning container images](#scanning-container-images)
 - [Scanning server configuration](#scanning-server-configuration)
 - [Scanning keystores](#scanning-keystores)
-- [Probing TLS and SSH servers](#probing-tls-and-ssh-servers)
+- [Probing TLS and SSH servers](#probing-tls-ssh-mail-directory-and-database-servers)
 - [Migration plan](#migration-plan)
+- [Migration deadlines](#migration-deadlines)
 - [Baselines](#baselines)
 - [GitHub Action](#github-action)
 - [Dashboard](#dashboard)
@@ -63,6 +64,7 @@ Scans a directory, a single file or an OCI image layout (see [images](#scanning-
 | `--include-info` | off | include quantum-resistant assets in text and SARIF output |
 | `--only LIST` | all | comma separated scanners: `certs`, `code`, `config`, `k8s`, `keystore` |
 | `--name NAME` | the directory or image name | name of this asset in reports, the plan and the dashboard inventory, such as `org/repo` (letters, digits, single spaces and `. : @ / + - _`, up to 200, no space at either end) |
+| `--deadlines PROFILE` | `policy.deadlines` | migrate-by dates from `nist`, `nist-ir8547`, `cnsa2`, `eu`, `eu-high-risk` or `none` (see [migration deadlines](#migration-deadlines)) |
 | `--baseline FILE` | none | JSON report from an earlier scan; only findings not in it can fail the run |
 | `--store DIR` | none | also save the JSON report in `DIR` for the dashboard |
 | `--sarif-output FILE` | none | also write SARIF |
@@ -79,19 +81,20 @@ $ qready scan certs/ --only certs --include-info
 
 ### `qready probe TARGET...`
 
-Connects to TLS and SSH servers and reports which key exchange and signature algorithms they offer (see [probing](#probing-tls-and-ssh-servers)). Probe only systems you own or are authorised to test.
+Connects to TLS and SSH servers and reports which key exchange and signature algorithms they offer (see [probing](#probing-tls-ssh-mail-directory-and-database-servers)). Probe only systems you own or are authorised to test.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `TARGET` | required | `tls://host[:port]` (default port 443), `ssh://host[:port]` (default 22) or a bare `host[:port]` for TLS; IPv6 in brackets; at most 64 |
+| `TARGET` | required | `tls://host[:port]` (default port 443), `ssh://host[:port]` (22), the STARTTLS schemes `smtp://` (25), `imap://` (143), `pop3://` (110), `ldap://` (389) and `postgres://` (5432), the implicit TLS schemes `smtps://` (465), `imaps://` (993), `pop3s://` (995) and `ldaps://` (636), or a bare `host[:port]` for TLS; IPv6 in brackets; at most 64 |
 | `--timeout SECONDS` | `5` | deadline for each connection, 1 to 30 |
 | `--certificate / --no-certificate` | on | also read the TLS server certificate |
 | `--allow-errors` | off | do not fail when an endpoint cannot be reached or answers with something invalid |
-| `-f`, `-o`, `-c`, `--fail-on`, `--include-info`, `--baseline`, `--store`, `--sarif-output`, `--json-output` | | as for `scan` |
+| `-f`, `-o`, `-c`, `--fail-on`, `--include-info`, `--baseline`, `--store`, `--sarif-output`, `--json-output`, `--name`, `--deadlines` | | as for `scan` |
 
 ```console
 $ qready probe example.com ssh://git.example.com
 $ qready probe tls://[2001:db8::10]:8443 --format cbom -o endpoints.cbom.json
+$ qready probe smtp://mx.example.com:587 ldap://dir.example.com postgres://db.example.com
 ```
 
 ### `qready report [REPORT...]`
@@ -105,6 +108,8 @@ Writes a migration plan in Markdown or HTML from JSON reports of `scan` or `prob
 | `--previous FILE` | none | earlier JSON reports to compare with, matched by target name; repeat for several |
 | `-f, --format` | `markdown` | `markdown` or `html` (a single page with no scripts) |
 | `-o, --output FILE` | stdout | where to write the plan |
+| `-c, --config FILE` | none | read `policy.deadlines` from this file |
+| `--deadlines PROFILE` | `policy.deadlines`, else `nist` | timeline for the migrate-by dates, recomputed for every report |
 
 ```console
 $ qready report --store .qready/scans -o plan.md
@@ -138,6 +143,7 @@ shelf_life_years = 10    # years data must stay confidential (0 to 200)
 migration_years = 5      # years your migration will take (0 to 100)
 crqc_years = 10          # your assumption of years until a CRQC (above 0, up to 100)
 fail_on = "high"         # critical | high | medium | low | info | none
+deadlines = "nist"       # nist | nist-ir8547 | cnsa2 | eu | eu-high-risk | none
 
 [[policy.override]]      # optional, any number, matched with shell globs on the path
 paths = ["services/payments/**", "archive/**"]
@@ -226,7 +232,7 @@ PKCS#12 files (`.p12`, `.pfx`, and the extensionless `cacerts` of JDK 18 and lat
 
 The signature of a self-signed certificate (a trust anchor or a pinned certificate) is not rated, because nothing checks it: a root signed with SHA-1 is rated by its key, not reported as broken. This applies to certificate files too.
 
-## Probing TLS and SSH servers
+## Probing TLS, SSH, mail, directory and database servers
 
 ```console
 $ qready probe tls://www.example.com ssh://bastion.example.com --include-info
@@ -248,11 +254,13 @@ Then an ordinary handshake reads the server certificate, which is rated like a c
 | no hybrid group is accepted, or only TLS 1.2 is spoken (rated on ECDHE, DHE or RSA key transport) | QR002, severity from the policy |
 | TLS 1.0 or 1.1 | QR001, critical |
 
-For SSH, `qready` reads the server's identification line and its list of algorithms (`SSH_MSG_KEXINIT`) and closes the connection. `mlkem768x25519-sha256` (OpenSSH 9.9 and later, the default since 10.0) and `sntrup761x25519-sha512` count as post-quantum. A server without either gets a QR002 finding, or QR004 when none of its methods is recognised; `rsa1024-sha1`, `diffie-hellman-group1-sha1`, `diffie-hellman-group-exchange-sha1` and the GSS-API SHA-1 methods get QR001 (RFC 9142). Each host key type is rated as a signature. SSH chooses the first method in the client's list that the server supports, so a server offering ML-KEM protects only clients that ask for it.
+On the STARTTLS schemes the plaintext step of each protocol comes first, on every connection: `EHLO` and `STARTTLS` for SMTP (RFC 3207), `STARTTLS` for IMAP and `STLS` for POP3 (RFC 2595), the StartTLS extended operation for LDAP (RFC 4511) and the `SSLRequest` for PostgreSQL. A server that does not offer TLS there is listed under `errors`, with its reason. Replies are read one byte at a time, at most 1024 bytes a line and 64 lines, so the probe takes nothing that belongs to the TLS handshake. A server that sends anything after its go-ahead, within a tenth of a second and before the client hello, is refused, because that is how buffer stuffing starts (CVE-2021-23222 for PostgreSQL).
+
+For SSH, `qready` reads the server's identification line and its list of algorithms (`SSH_MSG_KEXINIT`). When the server offers an RSA or DSA host key, whose size the name does not give, it goes one step further on the same connection: it answers with its own `KEXINIT` that names one ECDH method (`curve25519-sha256` or `ecdh-sha2-nistp256/384/521`) and that host key type, sends an ephemeral key and reads `SSH_MSG_KEX_ECDH_REPLY`, which carries the host key. It closes before `NEWKEYS`, so nothing is authenticated. The finding then shows the key size and the OpenSSH-style `SHA256:` fingerprint, and an RSA key under 2048 bits is QR001. If that step cannot run, because the server offers no ECDH method, or it fails, the finding says that the size was not read and why; the run does not fail for it. `mlkem768x25519-sha256` (OpenSSH 9.9 and later, the default since 10.0) and `sntrup761x25519-sha512` count as post-quantum. A server without either gets a QR002 finding, or QR004 when none of its methods is recognised; `rsa1024-sha1`, `diffie-hellman-group1-sha1`, `diffie-hellman-group-exchange-sha1` and the GSS-API SHA-1 methods get QR001 (RFC 9142). Each host key type is rated as a signature. SSH chooses the first method in the client's list that the server supports, so a server offering ML-KEM protects only clients that ask for it.
 
 Findings are reported at `tls://host:port` or `ssh://host:port`, so baselines, `--store` and the dashboard work as for file scans. An endpoint that is unreachable, times out, sends something invalid or accepts none of the hellos is listed under `errors`, printed in the text report and makes the run exit with code 2; `--allow-errors` turns that off. The timeout applies to each connection, so a TLS endpoint can take up to four times the timeout (three hellos and the certificate). SARIF works, but GitHub code scanning expects file paths, so keep probe results as JSON or CBOM instead.
 
-Only endpoints named on the command line are contacted. Ranges, CIDR blocks, wildcards and host names with non-ASCII characters are refused; at most 64 endpoints per run and 4 at a time. STARTTLS (SMTP, IMAP, LDAP) is not supported.
+Only endpoints named on the command line are contacted. Ranges, CIDR blocks, wildcards and host names with non-ASCII characters are refused; at most 64 endpoints per run and 4 at a time.
 
 ## Baselines
 
@@ -314,6 +322,40 @@ $ qready scan ~/src/web --name org/web --store inventory
 $ qready probe tls://shop.example.com ssh://bastion.example.com --name edge --store inventory
 $ qready report --store inventory -f html -o plan.html
 ```
+
+## Migration deadlines
+
+Every finding whose algorithm a published transition plan dates gets a `deadline`: the date by which that plan expects the asset to be migrated, whether that date has passed, the plan's stage for it today and the document it comes from. The text report prints it under the finding, JSON and SARIF carry it, CBOM components get `qready:migrate-by`, `qready:deadline-profile` and `qready:deadline-source` properties with the earliest date seen for that asset, the dashboard shows it on each scan page and the migration plan adds a column and a table of items per date.
+
+| Profile | Applies to | Migrate by |
+|---|---|---|
+| `nist` (default) | elliptic curves under 384 bits (P-224, P-256, X25519, Ed25519, secp256k1), and curves that could not be determined | 2027-12-31: deprecated now, disallowed after 2027 |
+| `nist` | RSA of 2048 bits or more, P-384, P-521, X448, Ed448, finite-field DH | 2032-12-31: acceptable through 2028, deprecated from 2029, disallowed after 2032 |
+| `nist` | DSA | now: disallowed |
+| `nist-ir8547` | quantum-vulnerable signatures and key establishment | 2035-12-31: deprecated after 2030, disallowed after 2035 |
+| `cnsa2` | quantum-vulnerable algorithms on `tls://` endpoints and in web server TLS configuration | 2033-01-01: CNSA 2.0 only by 2033 for web servers and cloud services |
+| `cnsa2` | every other quantum-vulnerable algorithm (mail, LDAP and database endpoints included); ML-KEM and ML-DSA below ML-KEM-1024 and ML-DSA-87; SLH-DSA, sntrup761, ChaCha20, SHA-3 and BLAKE2; AES below 256 bits or of unknown size; SHA-2 and HMAC below SHA-384 | 2031-12-31: CNSA 2.0 mandated |
+| `eu` | quantum-vulnerable algorithms | 2035-12-31, high-risk use cases 2030-12-31 |
+| `eu-high-risk` | quantum-vulnerable algorithms | 2030-12-31, for critical infrastructure and other high-risk use cases |
+| `none` | | no dates |
+
+The sources are NIST's crypto transition timelines of 30 December 2026 (csrc.nist.gov/projects/crypto-transitions/timelines), which supersede the transition guidance in SP 800-131A and IR 8547; NIST IR 8547 (final, October 2026), kept as `nist-ir8547` for plans that were agreed against it; NSA's CNSA 2.0 advisory (September 2022) and FAQ v2.1 (December 2024); and the NIS Cooperation Group roadmap (June 2025). NSA's advisory of 2 December 2026 asks national security systems to move faster but sets no new dates.
+
+Broken algorithms (QR001) and private keys in the tree (QR006) are due now in every profile and are listed under fix now, not in the deadline table. NIST keeps AES and SHA-2, so symmetric findings get no date under `nist`. Under `cnsa2` the plan also lists quantum-resistant assets that fall short of CNSA 2.0, such as X25519MLKEM768 and ML-KEM-768, under review.
+
+Choose the profile in the configuration, or per run with `--deadlines` on `scan`, `probe` and `report`; `report` also reads `-c qready.toml`. The plan recomputes every date for the day it is written and with its own profile, so reports made with different settings still give one timeline. A stored report and the dashboard show the deadline as it was on the day of the scan: whether it is overdue is not updated afterwards.
+
+```toml
+[policy]
+deadlines = "eu-high-risk"
+```
+
+```console
+$ qready scan . --deadlines cnsa2
+$ qready report --store inventory --deadlines eu -f html -o plan.html
+```
+
+The dates are those of the documents named in the source field, read on 2 January 2027. They are not legal advice: which plan binds an organisation, and whether a system counts as high risk, is for its own compliance team to decide.
 
 ## Dashboard
 

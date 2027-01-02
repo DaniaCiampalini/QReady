@@ -52,6 +52,9 @@ def _result(f: Finding, index: dict[Category, int], new_ids: set[str] | None) ->
     if f.algorithm is not None:
         props["algorithm"] = f.algorithm.name
         props["replacement"] = f.algorithm.replacement
+    if f.deadline is not None:
+        props["migrateBy"] = f.deadline.migrate_by.isoformat()
+        props["deadlineSource"] = f.deadline.source
     result: dict[str, Any] = {
         "ruleId": f.category.value,
         "ruleIndex": index[f.category],

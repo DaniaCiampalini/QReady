@@ -1,6 +1,6 @@
 # ADR-0009: Network probes that read the first server message only
 
-**Status:** Accepted
+**Status:** Accepted, extended by [ADR-0012](0012-starttls-and-ssh-host-keys.md) for STARTTLS and SSH host key sizes
 **Date:** 2027-01-01
 **Deciders:** Dania Ciampalini
 

@@ -5,7 +5,7 @@
 | Status | M0 to M4 and release 0.4 implemented; 0.5 proposed |
 | Owner | Dania Ciampalini |
 | Last update | 2027-01-02 |
-| Version | 0.5.0 |
+| Version | 0.6.0 |
 
 ## 1. Intent
 
@@ -171,7 +171,7 @@ CycloneDX components per distinct algorithm, certificate and key, with `evidence
 
 ### 6.10 Network probes (`probes/`, `app/probe.py`)
 
-`qready probe` takes endpoints written as `tls://host[:port]`, `ssh://host[:port]` or a bare host (TLS on 443). Host names must be plain ASCII labels or IP addresses; ranges, CIDR blocks, wildcards, paths and user names are refused, duplicates are merged and at most 64 endpoints are accepted. Up to four endpoints are probed at once. Each connection has one deadline (5 s by default, 1 to 30 s) that covers connecting to at most four of the addresses the name resolves to and every read; name resolution itself uses the system resolver's timeout. Decision and sources: [ADR-0009](adr/0009-network-probes.md).
+`qready probe` takes endpoints written as `tls://host[:port]`, `ssh://host[:port]`, one of the STARTTLS or implicit TLS schemes below, or a bare host (TLS on 443). Host names must be plain ASCII labels or IP addresses; ranges, CIDR blocks, wildcards, paths and user names are refused, duplicates are merged and at most 64 endpoints are accepted. Up to four endpoints are probed at once. Each connection has one deadline (5 s by default, 1 to 30 s) that covers connecting to at most four of the addresses the name resolves to and every read; name resolution itself uses the system resolver's timeout. Decision and sources: [ADR-0009](adr/0009-network-probes.md).
 
 TLS, per endpoint:
 
@@ -195,6 +195,10 @@ SSH, per endpoint: send an identification line, skip up to 32 preamble lines of 
 
 Each hello is tried on its own, so a middlebox that drops one still leaves the others. Any endpoint that cannot be reached, times out, answers with something the parser refuses or accepts none of the three hellos is listed under `errors` (and printed in the text report) and makes the CLI exit with code 2 unless `--allow-errors` is given, so an unreadable endpoint never counts as a pass. An unexpected exception while rating one endpoint becomes an error for that endpoint.
 
+STARTTLS schemes (`smtp`, `imap`, `pop3`, `ldap`, `postgres`) run the protocol's plaintext step in `probes/starttls.py` on every TLS connection before the hello: SMTP greeting, `EHLO` and `STARTTLS` (RFC 3207), IMAP `STARTTLS` and POP3 `STLS` (RFC 2595), the LDAP StartTLS extended operation with BER read in definite form only (RFC 4511), and the PostgreSQL `SSLRequest`. Lines are read byte by byte, at most 1024 bytes and 64 lines per reply; LDAP lengths may use up to four octets, as Active Directory sends them, and every element must fit inside its parent. After each protocol's go-ahead the socket is peeked for 0.1 s, and a server with data pending before the client hello is refused (buffer stuffing, CVE-2021-23222). `smtps`, `imaps`, `pop3s` and `ldaps` are implicit TLS on 465, 993, 995 and 636. Decision: [ADR-0012](adr/0012-starttls-and-ssh-host-keys.md).
+
+When an SSH server offers an RSA or DSA host key type and one of `curve25519-sha256`, `curve25519-sha256@libssh.org` or `ecdh-sha2-nistp256/384/521`, the probe sends a `KEXINIT` naming exactly that method and host key type, with the server's own cipher, MAC and compression lists, then `SSH_MSG_KEX_ECDH_INIT` with a fresh ephemeral key (32 bytes for Curve25519, an uncompressed SEC1 point otherwise), skips up to three `IGNORE` or `DEBUG` packets and parses `SSH_MSG_KEX_ECDH_REPLY`. The host key blob (at most 16 KB, integers at most 16384 bits, no trailing bytes) gives the type, the size and the OpenSSH `SHA256:` fingerprint, and the host key finding is rated with that size. `NEWKEYS` is never sent and the signature is not checked. A server that offers an RSA or DSA host key but no ECDH method, a reply with a key of another type than the one agreed, and any other failure leave the size unknown, with the reason written into the evidence. An ECDSA blob whose curve name differs from its type is refused.
+
 SARIF results for probes carry the endpoint URL as `artifactLocation.uri`. That is valid SARIF, but GitHub code scanning expects repository paths, so probe results are meant for the CBOM, the JSON report and the dashboard rather than for code scanning.
 
 ### 6.11 Configuration scanners (`scanners/config/`, `scanners/k8s.py`)
@@ -208,6 +212,17 @@ Kubernetes `Secret` manifests are parsed with PyYAML's safe loader (at most 1000
 `scanners/keystore.py` reads JKS and JCEKS in the layout of `sun.security.provider.JavaKeyStore` (magic, version 1 or 2, entries with alias, date, protected key and chain, or trusted certificate), with at most 10000 entries and 64 certificates per chain; every read is bounds-checked. Private key entries become encrypted-key findings, and a JCEKS secret key entry ends the reading with a finding that counts what was left. PKCS#12 goes through `cryptography`'s `load_pkcs12`, tried with no password and an empty one, but only for files that start like a PFX and whose iteration counts, read first with a small bounded DER walk, stay under 1,000,000. Certificates from both are rated by `certificate_finding`, which no longer counts the signature of a self-signed certificate: its hash protects nothing, because a trust anchor is trusted as it is.
 
 `app/plan.py` builds a `Plan` from stored reports: findings go into four sections by category (fix now, key exchange, signatures, review), replacements are counted, certificates expiring within a year are listed, and a previous report of the same target marks new and fixed findings. `reporters/plan.py` renders Markdown, with every table cell escaped, and a script-free HTML page with every value escaped. `--name` sets the target name used to match reports. The dashboard groups the last 60 stored scans by target, shows the newest of each in an inventory table and draws the trend per target, so scans of different repositories are no longer mixed in one line.
+
+### 6.13 Migration deadlines (`core/deadlines.py`)
+
+`deadline_for(finding, profile, today)` returns the migrate-by date, whether it has passed, the stage and the source, from the finding's category, algorithm, scanner, rule and location only. QR001 and QR006 are due on the scan date under every profile, and `none` gives no dates.
+
+- `nist` (default) follows NIST's crypto transition timelines of 30 December 2026, which supersede SP 800-131A and IR 8547. Curves are told apart by classical strength: under 192 bits (curves under 384 bits, P-256, X25519, Ed25519) the date is 2027-12-31, and a curve that could not be determined gets that date too; RSA, P-384 and larger, X448, Ed448 and finite-field DH get 2032-12-31; DSA is due now.
+- `nist-ir8547` keeps the October 2026 dates (disallowed after 2035) for plans agreed against them.
+- `cnsa2` follows the CNSA 2.0 advisory and FAQ v2.1: 2033-01-01 for `tls://` endpoints and web server TLS configuration, 2031-12-31 for everything else, and the same 2031 date for what falls short of the CNSA 2.0 parameters (ML-KEM and ML-DSA below 1024 and 87, hybrids with ML-KEM-768, SLH-DSA, sntrup761, ChaCha20, SHA-3, BLAKE2, AES below 256 bits or of unknown size, SHA-2 and HMAC below SHA-384).
+- `eu` gives 2035-12-31 and `eu-high-risk` 2030-12-31 (NIS Cooperation Group roadmap, June 2025).
+
+`app/scan.py` applies the profile from `policy.deadlines` when a result is finished; `qready report` recomputes with its own profile and date. The plan adds a table of items per date, leaving out the due-now set. Decision: [ADR-0011](adr/0011-migration-deadlines.md).
 
 ## 7. Quality gates
 
@@ -233,6 +248,7 @@ Kubernetes `Secret` manifests are parsed with PyYAML's safe loader (at most 1000
 | 0.4 | releases on PyPI and GHCR from one build, trusted publishing, provenance attestations, container image, adoption guide ([ADR-0010](adr/0010-releases-and-distribution.md)) | done |
 | 0.5 | configuration scanners (nginx, Apache, HAProxy, `openssl.cnf`, OpenSSH) and Kubernetes secrets | done |
 | 0.5 | keystores, migration plan, multi-target inventory | done |
+| 0.6 | migration deadlines from NIST's December 2026 timelines, IR 8547, CNSA 2.0 and the EU roadmap ([ADR-0011](adr/0011-migration-deadlines.md)), STARTTLS probes and SSH host key sizes ([ADR-0012](adr/0012-starttls-and-ssh-host-keys.md)), SHA-3 and DSA-SHA-2 signatures, Python 3.14 | done |
 
 ## 9. Open points
 
@@ -240,4 +256,5 @@ Kubernetes `Secret` manifests are parsed with PyYAML's safe loader (at most 1000
 - Language package archives inside images (wheels, jars) are not opened yet.
 - The dashboard reads at most the 60 latest scans for the trend chart; long histories need aggregation.
 - The action installs from its own lock file at the pinned commit; it does not yet verify a release attestation before running.
-- Probes do not handle STARTTLS, ALPN-specific endpoints or TLS client certificates, and SSH host key sizes stay unknown because the key exchange is never run.
+- Probes do not handle XMPP, FTP or MySQL STARTTLS, ALPN-specific endpoints or TLS client certificates; SSH host key sizes need a server that offers an ECDH method.
+- Deadlines reflect the three documents as read on 2 January 2027 and must be updated when they change.

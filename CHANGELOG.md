@@ -2,6 +2,22 @@
 
 All notable changes are listed here. Versions follow semantic versioning.
 
+## 0.6.0 (2027-01-02)
+
+### Added
+- Migration deadlines: every finding that a published transition plan dates gets a `deadline` with the migrate-by date, whether it has passed, the stage and the source. Profiles `nist` (NIST's crypto transition timelines of 30 December 2026, which supersede SP 800-131A and IR 8547: curves under 384 bits by 2027-12-31, RSA, larger curves and finite-field DH by 2032-12-31, DSA now), `nist-ir8547` (the superseded October 2026 dates: disallowed after 2035), `cnsa2` (NSA CNSA 2.0 with FAQ v2.1: 2031, or 2033 for HTTPS endpoints, and dates for what falls short of its parameters, such as ML-KEM-768, ML-DSA-65, SLH-DSA, AES-128 and SHA-256), `eu` and `eu-high-risk` (NIS Cooperation Group roadmap, June 2025: 2035, or 2030 for high-risk use cases) and `none`. Set with `policy.deadlines` or `--deadlines` on `scan`, `probe` and `report`; shown in the text report, JSON, SARIF, CBOM properties, the dashboard and the migration plan, which recomputes them with its own profile and adds a table of items per date (ADR-0011).
+- STARTTLS probes: `smtp://`, `imap://`, `pop3://`, `ldap://` and `postgres://` run the protocol's plaintext step before each hello, and `smtps://`, `imaps://`, `pop3s://` and `ldaps://` are implicit TLS on their default ports. Any server that sends data after its go-ahead and before the client hello is refused (buffer stuffing, CVE-2021-23222 for PostgreSQL). LDAP replies with four-octet BER lengths, as Active Directory sends them, are read.
+- SSH host key sizes: when a server offers an RSA or DSA host key and an ECDH key exchange, the probe runs the exchange up to `SSH_MSG_KEX_ECDH_REPLY` and rates the host key with its real size and OpenSSH fingerprint; an RSA host key below 2048 bits is now QR001. When the size cannot be read, the finding says why. The connection closes before `NEWKEYS` (ADR-0012).
+- Broken algorithms and private keys in the tree are due now under every profile. `qready report` reads the profile from `-c qready.toml` as well as `--deadlines`.
+- Certificate signatures with DSA and SHA-384 or SHA-512, and RSA or ECDSA with SHA-3, are now rated; `cryptography` has no name for their OIDs, so they used to be skipped. RSASSA-PSS signatures now carry their hash, and PSS parameters that leave the hash out are read as SHA-1, as RFC 4055 defines, so such certificates are QR001.
+- Python 3.14 in the CI test matrix and in the package classifiers.
+
+- An independent review before release found that the first draft used the IR 8547 dates, which NIST had superseded three days earlier, and several smaller issues (private keys dated like migrations, STARTTLS endpoints filed as web servers under `cnsa2`, hashes missing from `cnsa2`, Active Directory lengths, SHA-1 PSS, stuffing after SMTP, IMAP and LDAP replies); all were fixed with tests.
+
+### Changed
+- The dashboard scan page has a migrate-by column.
+- Rating a DSA certificate no longer prints a `CryptographyDeprecationWarning`.
+
 ## 0.5.0 (2027-01-02)
 
 ### Added

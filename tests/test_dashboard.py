@@ -54,6 +54,8 @@ def test_scan_page_escapes_scanned_content(store: Path) -> None:
     assert XSS not in res.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in res.text
     assert "evil.py" in res.text
+    assert "<th>Migrate by</th>" in res.text
+    assert 'no transition period applies">now<' in res.text
 
 
 def test_filters(store: Path) -> None:

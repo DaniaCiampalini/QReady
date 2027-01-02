@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Scope | `qready` CLI, image scanner, network probes, dashboard and GitHub Action, version 0.5.0 |
+| Scope | `qready` CLI, image scanner, network probes, dashboard and GitHub Action, version 0.6.0 |
 | Method | assets, actors, trust boundaries, STRIDE per boundary |
 | Last review | 2027-01-02 |
 
@@ -79,6 +79,9 @@
 | Denial of service: a PKCS#12 file that declares a huge key derivation iteration count | 1 | the iteration counts are read from the DER before `load_pkcs12` runs, and a file above 1,000,000 is reported as not read | done, tested |
 | Terminal or report injection through keystore aliases and PKCS#12 friendly names | 2 | non-printable characters are replaced and names are cut at 200 characters before they reach any report | done, tested |
 | Elevation of privilege: scanned text injected into the migration plan | 1, 5 | Markdown cells escape pipes, brackets, backticks, `<`, `>`, `#` and newlines; the HTML plan escapes every value and contains no scripts | done, tested |
+| Denial of service: a STARTTLS server that sends endless or huge reply lines | 8 | replies read one byte at a time under the connection deadline, at most 1024 bytes a line and 64 lines; LDAP replies capped at 4 KB with lengths of at most four octets, every element inside its parent | done, tested |
+| Tampering: bytes injected before the TLS handshake (buffer stuffing) | 8 | the plaintext step reads exactly to the end of each reply; after the go-ahead the socket is peeked for 0.1 s and a server with data pending is refused (CVE-2021-23222); bytes that arrive later go to the TLS parser, which refuses anything that is not a ServerHello; a reply that does not say yes is an error, never a downgrade to plaintext | done, tested |
+| Tampering: a hostile SSH host key blob or key exchange reply | 8 | the blob is capped at 16 KB, integers at 16384 bits and must be positive, trailing bytes are refused, at most three `IGNORE` or `DEBUG` packets are skipped; the ephemeral key is discarded and `NEWKEYS` is never sent, so no session exists | done, tested |
 | Misuse: the tool used to sweep networks | 8 | only named endpoints, no ranges, CIDR blocks or patterns, at most 64 per run and 4 in parallel; the command help says to probe only authorised systems | by design |
 
 ## Residual risks

@@ -14,6 +14,7 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, padding, rsa, x448, x25519
 from cryptography.utils import CryptographyDeprecationWarning
+from cryptography.x509.oid import SignatureAlgorithmOID
 
 from qready.core.catalog import FAMILIES, Algorithm, Primitive, resolve
 from qready.core.fs import SourceFile
@@ -154,11 +155,75 @@ def _line_of(data: bytes, offset: int) -> int:
     return data.count(b"\n", 0, offset) + 1
 
 
+#oids that cryptography knows but has no name for
+_SIGNATURE_NAMES = {
+    SignatureAlgorithmOID.DSA_WITH_SHA384: "sha384withdsa",
+    SignatureAlgorithmOID.DSA_WITH_SHA512: "sha512withdsa",
+    SignatureAlgorithmOID.ECDSA_WITH_SHA3_224: "sha3-224withecdsa",
+    SignatureAlgorithmOID.ECDSA_WITH_SHA3_256: "sha3-256withecdsa",
+    SignatureAlgorithmOID.ECDSA_WITH_SHA3_384: "sha3-384withecdsa",
+    SignatureAlgorithmOID.ECDSA_WITH_SHA3_512: "sha3-512withecdsa",
+    SignatureAlgorithmOID.RSA_WITH_SHA3_224: "sha3-224withrsa",
+    SignatureAlgorithmOID.RSA_WITH_SHA3_256: "sha3-256withrsa",
+    SignatureAlgorithmOID.RSA_WITH_SHA3_384: "sha3-384withrsa",
+    SignatureAlgorithmOID.RSA_WITH_SHA3_512: "sha3-512withrsa",
+}
+_PSS_HASHES = {"sha1": "SHA-1", "sha224": "SHA-224", "sha256": "SHA-256", "sha384": "SHA-384",
+               "sha512": "SHA-512"}
+
+
+def _der(data: bytes, pos: int, end: int) -> tuple[int, int, int]:
+    """(tag, content start, content end) of the DER element at pos."""
+    if pos + 2 > end:
+        raise ValueError("truncated DER")
+    tag, first = data[pos], data[pos + 1]
+    pos += 2
+    if first & 0x80:
+        size = first & 0x7F
+        if not 1 <= size <= 4 or pos + size > end:
+            raise ValueError("bad DER length")
+        length, pos = int.from_bytes(data[pos : pos + size], "big"), pos + size
+    else:
+        length = first
+    if pos + length > end:
+        raise ValueError("truncated DER")
+    return tag, pos, pos + length
+
+
+def _pss_hash_is_default(cert: x509.Certificate) -> bool:
+    """RFC 4055: RSASSA-PSS parameters that leave out hashAlgorithm mean SHA-1, and DER has
+    to leave it out, so SHA-1 PSS always looks like "no hash given"."""
+    der = cert.public_bytes(serialization.Encoding.DER)
+    try:
+        _, lo, hi = _der(der, 0, len(der))
+        _, _, tbs_end = _der(der, lo, hi)
+        _, alo, ahi = _der(der, tbs_end, hi)
+        _, _, oid_end = _der(der, alo, ahi)
+        if oid_end == ahi:
+            return True
+        tag, plo, phi = _der(der, oid_end, ahi)
+    except ValueError:
+        return False
+    return tag == 0x30 and (plo == phi or der[plo] != 0xA0)
+
+
 def _signature_algorithm(cert: x509.Certificate) -> Algorithm | None:
-    name = getattr(cert.signature_algorithm_oid, "_name", "")
-    algo = resolve(name) if name else None
+    oid = cert.signature_algorithm_oid
+    name = _SIGNATURE_NAMES.get(oid) or getattr(oid, "_name", "")
+    algo = resolve(name) if name and name != "Unknown OID" else None
     if algo is not None and algo.primitive is not Primitive.SIGNATURE:
         algo = replace(algo, primitive_override=Primitive.SIGNATURE)
+    if algo is not None and oid == SignatureAlgorithmOID.RSASSA_PSS and algo.hash is None:
+        #the pss hash sits in the parameters; a broken parameter block leaves it unknown
+        try:
+            digest = cert.signature_hash_algorithm
+        except (ValueError, UnsupportedAlgorithm):
+            digest = None
+        hashed = _PSS_HASHES.get(digest.name) if digest is not None else None
+        if hashed is None and _pss_hash_is_default(cert):
+            hashed = "SHA-1"
+        if hashed is not None:
+            algo = replace(algo, hash=hashed)
     return algo
 
 
@@ -207,7 +272,10 @@ def certificate_finding(
     """One finding for an X.509 certificate, rated by the weaker of its key and signature. The
     signature of a self-signed certificate does not count: a root or a pinned certificate is
     trusted as it is, and nobody checks its self-signature, so its hash cannot be attacked."""
-    pub = key_algorithm(cert.public_key(), signing=True)
+    with warnings.catch_warnings():
+        #cryptography warns on every dsa key; a dsa certificate is still worth reporting
+        warnings.simplefilter("ignore", CryptographyDeprecationWarning)
+        pub = key_algorithm(cert.public_key(), signing=True)
     sig = _signature_algorithm(cert)
     not_after = cert.not_valid_after_utc
     verdicts = []

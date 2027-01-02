@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "qready"
-version = "0.5.0"
+version = "0.6.0"
 description = "Post-quantum readiness scanner: finds quantum-vulnerable cryptography and emits a CycloneDX CBOM"
 readme = "README.md"
 license = "Apache-2.0"
@@ -21,6 +21,7 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Security",
   "Topic :: Security :: Cryptography",
   "Typing :: Typed",

@@ -137,6 +137,12 @@ def tls_findings(target: Target, report: tls.TlsReport, ctx: ScanContext) -> lis
     return out
 
 
+def _same_key_type(algorithm: str, kind: str) -> bool:
+    if kind == "ssh-rsa":
+        return algorithm in {"rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"}
+    return algorithm == kind
+
+
 def ssh_findings(target: Target, kexinit: ssh.KexInit, ctx: ScanContext) -> list[Finding]:
     path = target.url
     out: list[Finding] = []
@@ -188,10 +194,18 @@ def ssh_findings(target: Target, kexinit: ssh.KexInit, ctx: ScanContext) -> list
         if host_algo is None or host_algo.name in seen:
             continue
         seen.add(host_algo.name)
+        evidence = name
+        key = kexinit.host_key
+        if key is not None and key.bits and _same_key_type(name, key.kind):
+            #the size comes from the key the server sent, not from the algorithm name
+            host_algo = replace(host_algo, key_size=key.bits)
+            evidence = f"{name}; {key.bits}-bit host key {key.fingerprint}"
+        elif kexinit.host_key_error and name in ssh.SIZED_HOST_KEYS:
+            evidence = f"{name}; host key size not read: {kexinit.host_key_error}"
         category, severity, reason = assess(host_algo, path, ctx.policy, now=ctx.now)
         verdict = (category, severity, f"host key type {name}: {reason}")
         out.append(
-            _finding("ssh-hostkey", "ssh", path, host_algo, verdict, name, ["sign"])
+            _finding("ssh-hostkey", "ssh", path, host_algo, verdict, evidence, ["sign"])
         )
     return out
 
@@ -214,6 +228,7 @@ def _probe(
             kexinit = ssh.probe(target, timeout)
         except ProbeError as exc:
             return [], [(target.url, str(exc))]
+        #a failed host key exchange only leaves the rsa size unknown, noted in the evidence
         return ssh_findings(target, kexinit, ctx), []
     report, errors = tls.probe(target, timeout, with_certificate=with_certificate)
     failed = [(target.url, e) for e in errors]
@@ -246,6 +261,6 @@ def probe_targets(
     name = ", ".join(t.url for t in targets[:3]) + (" ..." if len(targets) > 3 else "")
     #the store keeps target names up to 500 characters
     name = name if len(name) <= 480 else name[:476] + " ..."
-    result = _finish(name, findings, WalkStats(), started, errors, truncated=False)
+    result = _finish(name, findings, WalkStats(), started, errors, truncated=False, ctx=ctx)
     result.endpoints = [t.url for t in targets]
     return result

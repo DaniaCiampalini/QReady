@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -120,6 +120,18 @@ class KeyInfo(BaseModel):
     )
 
 
+class Deadline(BaseModel):
+    """When a published transition plan expects this asset to be migrated."""
+
+    model_config = ConfigDict(frozen=True)
+
+    profile: str
+    migrate_by: date
+    overdue: bool
+    stage: str = Field(max_length=200)
+    source: str = Field(max_length=200)
+
+
 class Finding(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -136,6 +148,7 @@ class Finding(BaseModel):
     crypto_functions: list[str] = Field(default_factory=list)
     certificate: CertificateInfo | None = None
     key: KeyInfo | None = None
+    deadline: Deadline | None = None
 
 
 def fingerprint(*parts: str) -> str:

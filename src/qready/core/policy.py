@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from qready.core.deadlines import Profile
 from qready.core.models import Severity
 
 MAX_CONFIG_BYTES = 256 * 1024
@@ -38,6 +39,8 @@ class Policy(BaseModel):
     migration_years: float = Field(default=5, ge=0, le=100)
     crqc_years: float = Field(default=10, gt=0, le=100)
     fail_on: Severity = Severity.HIGH
+    #which published transition plan sets the migrate-by dates
+    deadlines: Profile = Profile.NIST
     override: list[MoscaOverride] = Field(default_factory=list)
 
     def for_path(self, path: str) -> tuple[float, float]:

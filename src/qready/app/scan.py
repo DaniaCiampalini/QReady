@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from qready.core.deadlines import with_deadlines
 from qready.core.fs import LimitExceededError, SourceFile, WalkStats, read_file, walk
 from qready.core.models import Finding, Severity
 from qready.core.policy import Config
@@ -109,11 +110,14 @@ def _finish(
     errors: list[tuple[str, str]],
     truncated: bool,
     image: ImageInfo | None = None,
+    *,
+    ctx: ScanContext,
 ) -> ScanResult:
     findings.sort(key=lambda f: (f.severity.rank, f.location.path, f.location.line or 0))
+    dated = with_deadlines(_unique(findings), ctx.policy.deadlines, ctx.now.date())
     return ScanResult(
         target=target,
-        findings=_unique(findings),
+        findings=dated,
         stats=stats,
         started_at=started,
         finished_at=datetime.now(UTC),
@@ -149,7 +153,9 @@ def scan_path(
         if len(findings) >= config.scan.max_findings:
             findings, truncated = findings[: config.scan.max_findings], True
             break
-    return _finish(root.resolve().name or str(root), findings, stats, started, errors, truncated)
+    return _finish(
+        root.resolve().name or str(root), findings, stats, started, errors, truncated, ctx=ctx
+    )
 
 
 def scan_image(
@@ -207,7 +213,16 @@ def scan_image(
         if isinstance(store, TarStore):
             store.close()
     target = info.refs[0] if info.refs else path.name
-    result = _finish(target, findings, stats, started, errors, truncated, image=info)
+    result = _finish(
+        target,
+        findings,
+        stats,
+        started,
+        errors,
+        truncated,
+        image=info,
+        ctx=ScanContext(policy=config.policy, now=now or started),
+    )
     result.integrity_failures = integrity_failures
     result.unscanned_layers = unscanned
     return result

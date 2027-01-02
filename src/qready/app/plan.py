@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from qready.app.history import HistoryError, StoredScan, latest_by_target, load_report
-from qready.core.models import Category, Finding, Severity
+from qready.core.deadlines import DUE_NOW, Profile, deadline_for
+from qready.core.models import Category, Deadline, Finding, Severity
 
 EXPIRY_WINDOW = timedelta(days=365)
 
@@ -75,6 +76,7 @@ class Item:
     finding: Finding
     target: str
     new: bool | None
+    deadline: Deadline | None = None
 
     @property
     def asset(self) -> str:
@@ -95,6 +97,8 @@ class Item:
         algo = self.finding.algorithm
         if self.finding.category is Category.EXPOSED_PRIVATE_KEY:
             return "remove the key from the tree and rotate it"
+        if self.finding.category is Category.INVENTORY:
+            return "the CNSA 2.0 parameter sets: ML-KEM-1024, ML-DSA-87, AES-256"
         if algo is not None:
             return algo.replacement
         return RULE_HINTS.get(self.finding.rule_id, ("", "see notes"))[1] or "see notes"
@@ -129,15 +133,30 @@ class Plan:
     sections: dict[str, list[Item]]
     replacements: list[tuple[str, int]]
     expiring: list[Item]
+    profile: Profile = Profile.NIST
+
+    @property
+    def due(self) -> list[tuple[date, int, int]]:
+        """(migrate-by date, items, of which overdue), earliest first. Broken algorithms and
+        exposed private keys are left out: they are due now and listed under fix now."""
+        dates: Counter[date] = Counter()
+        late: Counter[date] = Counter()
+        for items in self.sections.values():
+            for item in items:
+                if item.deadline is not None and item.finding.category not in DUE_NOW:
+                    dates[item.deadline.migrate_by] += 1
+                    late[item.deadline.migrate_by] += item.deadline.overdue
+        return [(d, n, late[d]) for d, n in sorted(dates.items())]
 
     @property
     def open_items(self) -> int:
         return sum(len(items) for items in self.sections.values())
 
 
-def _sort_key(item: Item) -> tuple[int, int, str, str, str]:
+def _sort_key(item: Item) -> tuple[int, int, date, str, str, str]:
     f = item.finding
-    return (0 if item.new else 1, f.severity.rank, item.target, f.location.path, f.id)
+    by = item.deadline.migrate_by if item.deadline is not None else date.max
+    return (0 if item.new else 1, f.severity.rank, by, item.target, f.location.path, f.id)
 
 
 def build_plan(
@@ -145,6 +164,7 @@ def build_plan(
     previous: list[StoredScan] | None = None,
     *,
     now: datetime | None = None,
+    deadlines: Profile = Profile.NIST,
 ) -> Plan:
     """One plan for all targets. A previous report for the same target marks findings as new
     and lists the ones that disappeared as fixed."""
@@ -173,11 +193,16 @@ def build_plan(
             ],
         )
         for f in scan.findings:
-            if f.category is Category.INVENTORY:
+            #recomputed, so one plan uses one profile whatever each scan was run with
+            due = deadline_for(f, deadlines, now.date())
+            if f.category is Category.INVENTORY and due is None:
                 continue
-            item = Item(f, scan.target, None if old_ids is None else f.id not in old_ids)
+            item = Item(f, scan.target, None if old_ids is None else f.id not in old_ids, due)
             plan.new += 1 if item.new else 0
-            section = next(s for s in SECTIONS if f.category in s.categories)
+            #quantum-resistant but below a profile's parameters, such as ML-KEM-768 for cnsa2
+            section = next(
+                (s for s in SECTIONS if f.category in s.categories), SECTIONS[-1]
+            )
             sections[section.key].append(item)
             if section.key in {"key-exchange", "signatures"}:
                 replacements[item.replacement] += 1
@@ -187,7 +212,7 @@ def build_plan(
     for items in sections.values():
         items.sort(key=_sort_key)
     expiring.sort(key=lambda i: (i.expires or now, i.where))
-    return Plan(now, targets, sections, replacements.most_common(), expiring)
+    return Plan(now, targets, sections, replacements.most_common(), expiring, deadlines)
 
 
 def load_inputs(
