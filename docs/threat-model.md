@@ -73,6 +73,8 @@
 | Tampering: an endpoint that cannot be checked is counted as a pass | 8 | errors make the CLI exit with code 2 unless `--allow-errors` is given; a server that accepts no hello, an SSH list that is empty or unrecognised, and an unexpected exception all end as errors or findings, never as silence (two such gaps were found in the M4 review) | done, tested |
 | Information disclosure: private keys or session secrets from probing | 8 | the hybrid and X25519 keys are generated per hello and discarded; no handshake is completed, so no session key exists | by design |
 | Elevation of privilege: server text injected into reports | 5, 8 | SSH names must be printable ASCII of at most 64 characters; evidence is clipped; text, SARIF and CBOM are serialised, and the dashboard escapes every value | done, tested |
+| Denial of service: a configuration file with deep nesting or millions of statements | 1 | readers cap statements at 20000 and nesting at 32, and raise an error that is reported for that file only | done, tested |
+| Denial of service or code execution through YAML | 1 | PyYAML safe loader only (no object construction); aliases are not expanded by the scanner, which reads only `kind`, `metadata`, `data` and `stringData`; base64 values are decoded strictly and capped at 1 MB | done, tested |
 | Misuse: the tool used to sweep networks | 8 | only named endpoints, no ranges, CIDR blocks or patterns, at most 64 per run and 4 in parallel; the command help says to probe only authorised systems | by design |
 
 ## Residual risks

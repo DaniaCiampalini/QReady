@@ -1,0 +1,5 @@
+Host legacy-router
+    KexAlgorithms +diffie-hellman-group14-sha1
+    HostKeyAlgorithms=+ssh-dss
+Host *
+    KexAlgorithms -sntrup761x25519-sha512

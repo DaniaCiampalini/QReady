@@ -30,6 +30,8 @@ from qready.scanners.base import Scanner
 from qready.scanners.certs import CertificateScanner
 from qready.scanners.code.rules import RuleError, builtin_rules, load_rules
 from qready.scanners.code.scanner import CodeScanner
+from qready.scanners.config.scanner import ConfigScanner
+from qready.scanners.k8s import KubernetesSecretScanner
 from qready.scanners.oci import ImageError, is_oci_layout
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=f"qready {__version__}")
@@ -125,7 +127,7 @@ def scan(
     rules: Annotated[Path | None, typer.Option(help="extra rules TOML", dir_okay=False)] = None,
     fail_on: FailOnOpt = None,
     include_info: InfoOpt = False,
-    only: Annotated[str | None, typer.Option(help="comma separated: certs,code")] = None,
+    only: Annotated[str | None, typer.Option(help="comma separated: certs,code,config,k8s")] = None,
     baseline: BaselineOpt = None,
     store: StoreOpt = None,
     sarif_output: SarifOpt = None,
@@ -148,7 +150,12 @@ def scan(
     except (ConfigError, RuleError, OSError) as exc:
         raise _fail(str(exc)) from exc
 
-    available: dict[str, Scanner] = {"certs": CertificateScanner(), "code": CodeScanner(ruleset)}
+    available: dict[str, Scanner] = {
+        "certs": CertificateScanner(),
+        "code": CodeScanner(ruleset),
+        "config": ConfigScanner(),
+        "k8s": KubernetesSecretScanner(),
+    }
     names = [n.strip() for n in only.split(",")] if only else list(available)
     unknown = [n for n in names if n not in available]
     if unknown:

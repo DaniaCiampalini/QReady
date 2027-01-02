@@ -6,7 +6,7 @@
 [![PyPI](https://img.shields.io/pypi/v/qready)](https://pypi.org/project/qready/)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DaniaCiampalini/QReady/blob/main/LICENSE)
 
-**Find the cryptography that quantum computers will break, in your code, your certificates, your container images and your TLS and SSH servers, and get a migration plan in formats your tools already read.**
+**Find the cryptography that quantum computers will break, in your code, certificates, server configuration, Kubernetes secrets, container images and live TLS and SSH servers, and get a migration plan in formats your tools already read.**
 
 `qready` builds a cryptographic inventory as a CycloneDX 1.6 CBOM, flags what is broken today and what Shor's algorithm will break, ranks the work with Mosca's inequality and reports it to the terminal, to GitHub code scanning (SARIF) and to a local dashboard that tracks migration over time.
 
@@ -77,6 +77,8 @@ The exit code is `0` when nothing reaches the `fail_on` threshold (default `high
 |---|---|---|
 | Source code | Python, Java, Go, C, JavaScript | parsed with tree-sitter, import aliases resolved, key sizes, curves and modes read from literal arguments |
 | Certificates and keys | X.509 (PEM, DER), public and private keys, OpenSSH keys, `authorized_keys`, `known_hosts` | rated on key and signature; ML-DSA and ML-KEM keys recognised as quantum-resistant |
+| Server configuration | nginx, Apache httpd, HAProxy, `openssl.cnf`, `sshd_config` and `ssh_config` | protocol versions, cipher suites, key exchange groups and SSH algorithms; cipher strings expanded with OpenSSL |
+| Kubernetes | `Secret` manifests | certificates and keys in `data` and `stringData` decoded and rated |
 | Container images | OCI image layout, as a directory or an uncompressed tar | every layer digest verified, layers read in memory, files deleted in later layers still reported |
 | TLS servers | the group chosen for a ClientHello offering X25519MLKEM768, TLS version, certificate | only the first server message is read, so no session is set up |
 | SSH servers | key exchange and host key algorithms from `SSH_MSG_KEXINIT` | `mlkem768x25519-sha256` and `sntrup761x25519-sha512` count as post-quantum |
@@ -173,7 +175,7 @@ A scanner runs on untrusted input with access to source code and CI tokens, so i
 - Network: probes contact only endpoints named on the command line (no ranges or patterns, at most 64), every read is bounded and under a deadline, the ML-KEM and X25519 keys in each hello are thrown away and no handshake is completed; an endpoint that cannot be checked makes the run exit with code 2.
 - Secrets: key material never enters a report.
 - Supply chain: dependencies locked with hashes and audited, every action pinned to a commit, Dependabot with a 7-day cooldown, CodeQL, Bandit, zizmor and actionlint in CI, OpenSSF Scorecard, and `qready` scans its own repository. Releases are published with PyPI trusted publishing (no stored token) and GitHub artifact attestations; the container image runs as an unprivileged user and installs only hash-checked dependencies ([ADR-0010](https://github.com/DaniaCiampalini/QReady/blob/main/docs/adr/0010-releases-and-distribution.md)).
-- Tests: 326 tests, 94% branch coverage, mypy strict; fixtures for every language with exact expected findings; tests for hostile archives, index fan-out, digest tampering, XSS through scanned content, DNS rebinding and malformed TLS and SSH replies; the probes are also tested against real OpenSSL servers, including OpenSSL 3.5 accepting the X25519MLKEM768 share.
+- Tests: 402 tests, 94% branch coverage, mypy strict; fixtures for every language with exact expected findings; tests for hostile archives, index fan-out, digest tampering, XSS through scanned content, DNS rebinding and malformed TLS and SSH replies; the probes are also tested against real OpenSSL servers, including OpenSSL 3.5 accepting the X25519MLKEM768 share.
 - Review: M3 and M4 went through independent code review. For M3 it found an index fan-out denial of service, ways to make a damaged image pass the gate and defects in the dashboard, the store and the action. For M4 it found two ways for an unreadable endpoint to pass with exit code 0 and a timeout that grew with the number of DNS addresses. Each was fixed with a regression test.
 
 The [threat model](https://github.com/DaniaCiampalini/QReady/blob/main/docs/threat-model.md) lists every threat and its status.
@@ -188,7 +190,7 @@ The [threat model](https://github.com/DaniaCiampalini/QReady/blob/main/docs/thre
 | ✅ M3 | OCI image scanner, baselines, GitHub Action, local dashboard |
 | ✅ M4 | network probes: TLS ClientHello offering X25519MLKEM768, SSH KEXINIT |
 | ✅ 0.4 | releases on PyPI and GHCR with provenance, adoption guide |
-| 0.5 | server and infrastructure configuration (nginx, Apache, HAProxy, `sshd_config`, `openssl.cnf`, keystores, Kubernetes secrets), migration report, multi-repository inventory |
+| 0.5 | ✅ server configuration (nginx, Apache, HAProxy, `openssl.cnf`, OpenSSH) and Kubernetes secrets; Java keystores, migration report and multi-repository inventory in progress |
 
 Known limits: static detection sees what its rules describe; algorithm names built at runtime and key sizes set far from the algorithm are missed or reported without a size; zstd-compressed layers need Python 3.14; probes do not speak STARTTLS and cannot see SSH host key sizes. A clean report means no rule matched.
 

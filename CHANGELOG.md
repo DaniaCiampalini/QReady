@@ -2,6 +2,18 @@
 
 All notable changes are listed here. Versions follow semantic versioning.
 
+## Unreleased
+
+### Added
+- Configuration scanner: TLS settings in nginx, Apache httpd, HAProxy and `openssl.cnf`, and SSH algorithms in `sshd_config` and `ssh_config`. It reports legacy protocols, missing TLS 1.3, key exchange groups without a hybrid post-quantum group, weak and RSA key transport cipher suites, deprecated SSH methods, weak SSH ciphers and MACs, and settings left to library defaults. Cipher strings are expanded with the running OpenSSL.
+- Kubernetes scanner: certificates and keys in `Secret` manifests (`data` and `stringData`, also inside `kind: List`) are decoded and rated.
+- `--only config` and `--only k8s`.
+- Both scanners went through an independent review before release; its findings (missed `http`-level settings in the Debian layout, false SSLv3 reports from a lone `MaxProtocol`, cipher exclusions read out of order, anonymous and NULL suites behind keywords, unstable ids for name-based virtual hosts, line-wrapped base64 in secrets, OpenSSH's first-value rule) were fixed with tests.
+
+### Changed
+- PyYAML is now a runtime dependency (safe loader only).
+- Dependabot proposes only digest updates for the Python base image; moving to a new Python version follows the test matrix.
+
 ## 0.4.0 (2027-01-02)
 
 ### Added

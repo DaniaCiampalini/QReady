@@ -197,6 +197,12 @@ Each hello is tried on its own, so a middlebox that drops one still leaves the o
 
 SARIF results for probes carry the endpoint URL as `artifactLocation.uri`. That is valid SARIF, but GitHub code scanning expects repository paths, so probe results are meant for the CBOM, the JSON report and the dashboard rather than for code scanning.
 
+### 6.11 Configuration scanners (`scanners/config/`, `scanners/k8s.py`)
+
+Small readers for nginx, Apache httpd, HAProxy, OpenSSL and OpenSSH configuration extract only the settings that decide protocol versions, cipher suites, key exchange groups and SSH algorithms, into one `TlsSettings` record per server block, virtual host, bind line or section (inherited values included). The rating in `config/tls.py` is shared by all TLS servers. Cipher strings are read token by token with OpenSSL's `!` and `-` semantics to find weak suites named explicitly, and go through `ssl.SSLContext.set_ciphers` and `get_ciphers` of the running OpenSSL (strings over 4 KB are not expanded) to find anonymous, NULL and RSA key transport suites behind keywords; suites that this OpenSSL no longer ships are covered by the name check and by a note on `ALL` and `MEDIUM`. Readers cap statements at 20000 and nesting at 32, decode UTF-8 with a BOM, count lines on newlines only and label blocks by server name or certificate so finding ids survive reordering. A setting inherited by several blocks is reported once, at its own line; an `http` block without a server in the same file is reported as `http`. OpenSSH keeps the first value of each keyword per `Host` or `Match` block. `include` is not followed.
+
+Kubernetes `Secret` manifests are parsed with PyYAML's safe loader (at most 1000 documents); `data` values under certificate or key names, or that decode to PEM or an OpenSSH key, are base64-decoded (whitespace removed, then strict, 1 MB cap) and passed to the certificate scanner under the path `file.yaml#namespace/name/key`. Files with `{{` are skipped as unrendered templates.
+
 ## 7. Quality gates
 
 | Gate | Tool |
@@ -219,7 +225,8 @@ SARIF results for probes carry the endpoint URL as `artifactLocation.uri`. That 
 | M3 | OCI image scanner, baselines, store, GitHub Action, dashboard | done |
 | M4 | TLS probe (ClientHello offering X25519MLKEM768), SSH KEXINIT probe | done |
 | 0.4 | releases on PyPI and GHCR from one build, trusted publishing, provenance attestations, container image, adoption guide ([ADR-0010](adr/0010-releases-and-distribution.md)) | done |
-| 0.5 | configuration scanners (nginx, Apache, HAProxy, `sshd_config`, `openssl.cnf`, keystores, Kubernetes secrets), migration report, multi-repository inventory | proposed |
+| 0.5 | configuration scanners (nginx, Apache, HAProxy, `openssl.cnf`, OpenSSH) and Kubernetes secrets | done |
+| 0.5 | Java keystores, migration report, multi-repository inventory | in progress |
 
 ## 9. Open points
 

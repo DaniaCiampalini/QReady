@@ -15,6 +15,8 @@ from qready.core.policy import Config
 from qready.scanners.base import ScanContext, Scanner
 from qready.scanners.certs import CertificateScanner
 from qready.scanners.code.scanner import CodeScanner
+from qready.scanners.config.scanner import ConfigScanner
+from qready.scanners.k8s import KubernetesSecretScanner
 from qready.scanners.oci import (
     DigestMismatchError,
     ImageError,
@@ -62,7 +64,7 @@ class ScanResult:
 
 
 def default_scanners() -> list[Scanner]:
-    return [CertificateScanner(), CodeScanner()]
+    return [CertificateScanner(), CodeScanner(), ConfigScanner(), KubernetesSecretScanner()]
 
 
 def _unique(findings: list[Finding]) -> list[Finding]:

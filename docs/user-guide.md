@@ -6,6 +6,7 @@ This guide covers everything needed to run QuantumReady (`qready`): installation
 - [Commands](#commands)
 - [Configuration](#configuration)
 - [Scanning container images](#scanning-container-images)
+- [Scanning server configuration](#scanning-server-configuration)
 - [Probing TLS and SSH servers](#probing-tls-and-ssh-servers)
 - [Baselines](#baselines)
 - [GitHub Action](#github-action)
@@ -58,7 +59,7 @@ Scans a directory, a single file or an OCI image layout (see [images](#scanning-
 | `--rules FILE` | none | extra detection rules in TOML, added to the built-in ones |
 | `--fail-on LEVEL` | `fail_on` in config, else `high` | `critical`, `high`, `medium`, `low`, `info` or `none` |
 | `--include-info` | off | include quantum-resistant assets in text and SARIF output |
-| `--only LIST` | all | comma separated scanners: `certs`, `code` |
+| `--only LIST` | all | comma separated scanners: `certs`, `code`, `config`, `k8s` |
 | `--baseline FILE` | none | JSON report from an earlier scan; only findings not in it can fail the run |
 | `--store DIR` | none | also save the JSON report in `DIR` for the dashboard |
 | `--sarif-output FILE` | none | also write SARIF |
@@ -159,6 +160,43 @@ When the target is an image, `qready` says so on stderr. A source directory that
 Findings are reported as `<first 12 hex of the layer digest>:/<path>`. Layers are scanned separately, so a private key deleted in a later layer is still reported: it can still be extracted from the image.
 
 Compressed outer archives (`.tar.gz`) are not supported; decompress them first. Layers compressed with zstd need Python 3.14.
+
+## Scanning server configuration
+
+`qready scan` also reads the TLS and SSH settings of server configuration files in the tree, with no extra option:
+
+| File | Recognised by | Settings read |
+|---|---|---|
+| nginx | `nginx.conf`, a `.conf` file or an extensionless file in `sites-available/`, `sites-enabled/` or `conf.d/` with `ssl_protocols`, `ssl_ciphers`, `ssl_ecdh_curve` or `ssl_certificate` | `ssl_protocols`, `ssl_ciphers`, `ssl_ecdh_curve`, `ssl_conf_command Groups/Curves/CipherString/MinProtocol/MaxProtocol`, per `server` block with `http`- and `stream`-level values inherited; an `http` block with TLS settings and no server in the same file is reported on its own |
+| Apache httpd | a `.conf` file with `SSLProtocol`, `SSLCipherSuite`, `SSLEngine` or `SSLOpenSSLConfCmd` | `SSLProtocol`, `SSLCipherSuite`, `SSLOpenSSLConfCmd Curves/Groups/CipherString/MinProtocol/MaxProtocol`, per `VirtualHost` (named by `ServerName`) and for the server config |
+| HAProxy | `haproxy.cfg`, or a `.cfg` file with `ssl-default-bind-*` or an `ssl` bind | `ssl-default-bind-ciphers/curves/options`, and `ciphers`, `curves`, `ssl-min-ver`, `ssl-max-ver`, `no-tlsv1x`, `force-tlsv1x` on `bind` lines |
+| OpenSSL | `openssl.cnf`, or a `.cnf` file with `CipherString`, `MinProtocol` or `Groups` | `Groups`, `Curves`, `CipherString`, `MinProtocol`, `MaxProtocol`, per section |
+| OpenSSH | `sshd_config`, `ssh_config` and `.conf` files in `sshd_config.d/` or `ssh_config.d/` | `KexAlgorithms`, `HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms` (and the older `PubkeyAcceptedKeyTypes`), `HostbasedAcceptedAlgorithms`, `CASignatureAlgorithms`, `Ciphers`, `MACs`; the first value of each keyword wins, per `Host` or `Match` block, as in OpenSSH |
+| Kubernetes | `.yaml` or `.yml` files with `kind: Secret` (also inside `kind: List`) | certificates and keys in `data` (base64, line-wrapped or not) under keys ending in `.crt`, `.pem`, `.cer`, `.key` or `.pub`, the names `ssh-privatekey`, `ssh-publickey`, `certificate`, `cert`, `ca` and `key`, or any value that decodes to PEM or an OpenSSH key; `stringData` is plain text, which the certificate scanner already reads |
+
+What is reported:
+
+| Setting | Finding |
+|---|---|
+| TLS 1.0, 1.1 or SSL enabled | QR001, critical |
+| TLS 1.3 not enabled | QR002: hybrid post-quantum key exchange needs TLS 1.3 |
+| groups offer X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024 or ML-KEM | QR100, with a note if a classical group comes first |
+| groups set, but only classical ones | QR002 |
+| groups not set | QR004, low: the default depends on the TLS library (OpenSSL 3.5 and later offer X25519MLKEM768 first) |
+| RC4, DES, 3DES, NULL, export or anonymous suites enabled | QR001, critical |
+| `ALL` or `MEDIUM` without `!3DES` | QR001, medium: OpenSSL 1.1.x and older still include 3DES there |
+| suites with RSA key transport enabled | QR002: no forward secrecy |
+| SSH key exchange without `mlkem768x25519-sha256` or `sntrup761x25519-sha512` | QR002; methods RFC 9142 deprecates also get QR001 |
+| SSH `3des-cbc`, `blowfish-cbc`, `cast128-cbc`, `arcfour*` ciphers or `hmac-md5*` MACs | QR001 |
+| SSH host key and public key algorithms | rated as signatures; `ssh-rsa` and `ssh-dss` are QR001 |
+| `sshd_config` without `KexAlgorithms` | QR004, low: the OpenSSH default depends on the version |
+| certificate or key in a Kubernetes Secret | as for a certificate or key file, reported at `file.yaml#namespace/name/key` |
+
+Cipher strings are read in order, as OpenSSL reads them: a suite removed with `!` stays removed, one removed with `-` can be added back. Suites named explicitly are checked by name; keywords such as `HIGH`, `ALL` or `DEFAULT` are expanded with the OpenSSL that the running Python links against (`python -c "import ssl; print(ssl.OPENSSL_VERSION)"`), which finds anonymous, NULL and RSA key transport suites but not suites that this OpenSSL no longer ships (RC4, DES and 3DES in OpenSSL 3), hence the separate note about `ALL` and `MEDIUM`. A server with only TLS 1.3 enabled gets no cipher list findings, because the list applies to TLS 1.2 and older. A `MinProtocol` or `MaxProtocol` without a usable value (`None`, a DTLS version) is ignored, and a lone `MaxProtocol` narrows the versions already enabled. `include` directives are not followed: included files are scanned on their own when they are inside the scanned tree. Kubernetes files containing `{{` are skipped, because Helm and other templates are not YAML until rendered. A `KexAlgorithms` value that starts with `+`, `-` or `^` edits the OpenSSH default, so only the names it adds are rated.
+
+Known limits: every `openssl.cnf` section with TLS settings is rated, whether or not `ssl_conf` points at it; pre-standard hybrid names such as `X25519Kyber768Draft00` and the OpenSSL 3.5 `DEFAULT` keyword inside a group list are not interpreted; nginx `ssl_preread` passthrough servers are treated as terminating TLS.
+
+Use `--only config` or `--only k8s` to run just these scanners.
 
 ## Probing TLS and SSH servers
 
