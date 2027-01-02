@@ -1,0 +1,22 @@
+name: Feature request
+description: A new scanner, language, library, protocol, output or deadline profile.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need to find or report
+      description: The cryptography, file type, protocol or standard, and where it shows up in your systems.
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: Specification or documentation
+      description: RFC, NIST or vendor documentation that defines it, so the detection can follow the source.
+  - type: textarea
+    id: example
+    attributes:
+      label: Example input
+      description: A minimal sample without secrets.
+      render: text

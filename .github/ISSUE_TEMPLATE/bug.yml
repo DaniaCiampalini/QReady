@@ -1,0 +1,35 @@
+name: Bug
+description: A crash, a wrong exit code, broken output or a problem with the action, the image or the dashboard.
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: qready version and how you installed it
+      placeholder: qready 0.6.0 from pipx / ghcr.io image / GitHub Action
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and Python version
+      placeholder: Ubuntu 24.04, Python 3.13
+  - type: textarea
+    id: command
+    attributes:
+      label: Command you ran
+      render: console
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened
+      description: Error message or traceback. Remove host names, paths or anything else you do not want public.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected

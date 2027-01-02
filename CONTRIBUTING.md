@@ -1,5 +1,7 @@
 # Contributing
 
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Report wrong or missed detections with the issue form, and security problems privately as [SECURITY.md](SECURITY.md) explains.
+
 ## Setup
 
 ```console

@@ -1,9 +1,26 @@
 cff-version: 1.2.0
 message: "If you use QuantumReady in your work, please cite it."
+type: software
 title: "QuantumReady: post-quantum readiness scanner with CycloneDX CBOM output"
+abstract: >-
+  qready builds a cryptographic inventory of source code, certificates, keystores,
+  server configuration, Kubernetes secrets, OCI images and live TLS, SSH, mail, LDAP
+  and PostgreSQL servers, rates quantum risk with Mosca's inequality, dates each
+  finding against published transition timelines and reports it as a CycloneDX 1.6
+  CBOM, SARIF 2.1.0 and a migration plan.
 authors:
   - family-names: Ciampalini
     given-names: Dania
 version: 0.6.0
+date-released: 2027-01-02
 license: Apache-2.0
-repository-code: "https://github.com/DaniaCiampalini/qready"
+repository-code: "https://github.com/DaniaCiampalini/QReady"
+url: "https://pypi.org/project/qready/"
+keywords:
+  - post-quantum cryptography
+  - cryptographic inventory
+  - CBOM
+  - CycloneDX
+  - ML-KEM
+  - ML-DSA
+  - crypto-agility
